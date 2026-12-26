@@ -1,5 +1,9 @@
 # Changes
 
+## 2.0.0
+
+The first stable release of 2.0. It is the same as 2.0.0-rc.4.
+
 ## 2.0.0-rc.4
 
 Applications that work with rc.3 need no change, unless they use one of the types at

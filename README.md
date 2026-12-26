@@ -7,7 +7,7 @@ when the program is built: a missing component, an ambiguous one, a duplicate
 route or a misspelled qualifier stops the build with the file, the line and a
 suggestion.
 
-> **2.0.0-rc.4.** The complete path from a route to PostgreSQL works and is
+> **2.0.0.** The complete path from a route to PostgreSQL works and is
 > tested. Interfaces can still change. Read
 > [what is and is not there yet](#what-is-not-there-yet) first.
 

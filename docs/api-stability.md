@@ -2,7 +2,7 @@
 
 Policy revision 2, proposed for maintainer approval through issue #16.
 Implementation reviewed at `264b5c3`, based on merged PR #104 / issue #103. The workspace is
-currently **2.0.0-rc.4**, not a released stable 1.0 framework. Approval of this policy
+currently **2.0.0**, not a released stable 1.0 framework. Approval of this policy
 accepts the rules for evaluating releases; it does not freeze every candidate
 signature or approve the 1.0 release itself. The final inventory must be approved
 again at the 1.0 release commit after the dependencies below are resolved.

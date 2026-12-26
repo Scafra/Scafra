@@ -1,4 +1,4 @@
-# Kravstatus for Scafra 2.0.0-rc.4
+# Kravstatus for Scafra 2.0.0
 
 Kravspecifikationen er delt i fem faser, og alt, der skal bygges, er med i denne
 udgave. De elleve krav, som specifikationen udskyder til 2.x, er også bygget. To af dem,

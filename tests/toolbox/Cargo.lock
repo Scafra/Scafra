@@ -4321,7 +4321,7 @@ dependencies = [
 
 [[package]]
 name = "scafra"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -4351,7 +4351,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-actuator"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "axum",
  "inventory",
@@ -4364,7 +4364,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-build"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4375,7 +4375,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-channels"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "form_urlencoded",
@@ -4390,7 +4390,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-client"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4409,7 +4409,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-config"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "inventory",
  "scafra-actuator",
@@ -4425,7 +4425,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-core"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "inventory",
  "scafra-foundation",
@@ -4436,7 +4436,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-data"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "form_urlencoded",
@@ -4455,7 +4455,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-data-seaorm"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "scafra",
@@ -4466,14 +4466,14 @@ dependencies = [
 
 [[package]]
 name = "scafra-dev"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "scafra-foundation"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "inventory",
  "scafra-plan",
@@ -4488,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-graphql"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-graphql",
  "scafra",
@@ -4501,7 +4501,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-grpc"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "http",
  "scafra",
@@ -4516,7 +4516,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-grpc-build"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "protox",
  "tonic-prost-build",
@@ -4524,7 +4524,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-jobs"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "chrono-tz",
@@ -4542,7 +4542,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-keys"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4559,7 +4559,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-languages"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "fluent-bundle",
  "fluent-syntax",
@@ -4573,7 +4573,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-macros"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4586,7 +4586,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-mail"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "lettre",
  "scafra",
@@ -4598,7 +4598,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-mcp"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "scafra",
@@ -4610,7 +4610,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-notifications"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "hmac",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-openapi"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "axum",
  "inventory",
@@ -4638,7 +4638,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-plan"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4648,7 +4648,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-security"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "argon2",
  "axum",
@@ -4669,7 +4669,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-session"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4684,7 +4684,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-storage"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-views"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "askama",
  "axum",
@@ -4717,7 +4717,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-web"
-version = "2.0.0-rc.4"
+version = "2.0.0"
 dependencies = [
  "axum",
  "form_urlencoded",

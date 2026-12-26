@@ -86,7 +86,7 @@ fields, and providers of types from other crates. See the [guide](guide.md).
 ## Within 0.1
 
 Read the [compatibility policy](api-stability.md) and the release notes for both
-the old and target release. 2.0.0-rc.4 has no
+the old and target release. 2.0.0 has no
 stability guarantee yet. No deprecated API or compatibility
 shim is introduced by this guide.
 
