@@ -274,9 +274,12 @@ fn explicit_configuration_is_used_outside_the_project_directory() {
     if std::env::var_os("SCFRA_GENERATED_CONFIG_TEST").is_none() {
         return;
     }
+    // Canonical on both sides: the temporary folder of macOS is behind a link.
     assert_eq!(
-        std::env::current_dir().unwrap(),
+        std::env::current_dir().unwrap().canonicalize().unwrap(),
         PathBuf::from(std::env::var_os("EXPECTED_TEST_WORKING_DIRECTORY").unwrap())
+            .canonicalize()
+            .unwrap()
     );
     let (config, profile) = ConfigLoader::new()
         .load_validated_with_profile::<ScafraConfig>()

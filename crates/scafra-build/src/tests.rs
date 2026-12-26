@@ -834,7 +834,7 @@ fn rendered_async_graph_retains_and_rolls_back_resources_in_dependency_order() {
         .nth(1)
         .expect("resource set implementation should be generated");
     assert!(shutdown.find("worker").unwrap() < shutdown.find("pool").unwrap());
-    assert!(generated.contains("ProviderFailure::cleanup_failure"));
+    assert!(generated.contains("::scafra::core::__private::shut_down("));
     assert!(generated.contains("GraphError::startup_failure(original, failures)"));
 }
 

@@ -1,3 +1,7 @@
+server:
+  # Keycloak starts at the first login of a test, inside a request, and a new
+  # machine downloads it first: more than the 30 seconds a request may take.
+  timeout: 300
 security:
   enabled: true
   session:

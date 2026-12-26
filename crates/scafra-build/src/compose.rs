@@ -559,7 +559,7 @@ fn render_abort(model: &GraphModel, constructed: &[usize], output: &mut String) 
         line!(output, "                        ::scafra::core::AsyncResource::request_shutdown({target}, ::scafra::ShutdownReason::StartupFailure);");
         line!(
             output,
-            "                        if let Err(error) = ::scafra::core::AsyncResource::shutdown({target}, ::scafra::ShutdownReason::StartupFailure, policy).await {{ failures.push(::scafra::core::ProviderFailure::cleanup_failure({:?}, {:?}, error)); }}",
+            "                        if let Some(failure) = ::scafra::core::__private::shut_down({target}, {:?}, {:?}, ::scafra::ShutdownReason::StartupFailure, policy).await {{ failures.push(failure); }}",
             node.provider, node.source
         );
         line!(output, "                    }}");

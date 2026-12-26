@@ -56,17 +56,22 @@ pub(crate) fn local_dependency(project: &Path, package: &str) -> Result<Option<S
     if !local_crate.exists() {
         return Ok(None);
     }
-    let project = absolute_path(project)?;
+    let written = absolute_path(project)?;
+    let project = canonical_project(&written)?;
     let local_crate = canonical(&local_crate).with_context(|| {
         format!(
             "could not resolve local dependency {}",
             local_crate.display()
         )
     })?;
-    let path = if path_prefix(&project) == path_prefix(&local_crate) {
+    // Cargo counts `..` from the path of the manifest as it is written, and the
+    // file system from where a link leads. Only without a link do both arrive
+    // at the same folder.
+    let path = if written == project && path_prefix(&project) == path_prefix(&local_crate) {
         manifest_path(&relative_path(&project, &local_crate)?)?
     } else {
-        // Another drive on Windows. No relative path leads there.
+        // Another drive on Windows, or a link on the way. No relative path
+        // leads there for both.
         let path = local_crate
             .to_str()
             .context("local dependency path contains non-UTF-8 text")?;
@@ -85,6 +90,25 @@ pub(crate) fn canonical(path: &Path) -> std::io::Result<PathBuf> {
         .filter(|text| text.as_bytes().get(1) == Some(&b':'))
         .map(PathBuf::from);
     Ok(plain.unwrap_or(path))
+}
+
+/// The project as the file system sees it, like the local crate. The project
+/// need not exist yet, so its nearest existing folder is made canonical. On
+/// macOS the temporary folder `/var` is a link to `/private/var`.
+fn canonical_project(project: &Path) -> Result<PathBuf> {
+    let mut existing = project;
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        let (Some(parent), Some(name)) = (existing.parent(), existing.file_name()) else {
+            return Ok(project.to_owned());
+        };
+        missing.push(name);
+        existing = parent;
+    }
+    let mut path = canonical(existing)
+        .with_context(|| format!("could not resolve project path {}", existing.display()))?;
+    path.extend(missing.iter().rev());
+    Ok(path)
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {

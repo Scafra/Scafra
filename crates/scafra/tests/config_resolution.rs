@@ -274,6 +274,13 @@ fn request_snapshot(address: SocketAddr) -> Option<String> {
 }
 
 fn terminate_child(child: &mut Child) {
+    // Windows has no request to stop: `kill` ends the process with exit code 1,
+    // so only Unix can check that the child stops cleanly.
+    #[cfg(not(unix))]
+    {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
     #[cfg(unix)]
     {
         let status = Command::new("kill")
@@ -281,20 +288,18 @@ fn terminate_child(child: &mut Child) {
             .status()
             .unwrap();
         assert!(status.success(), "could not request child shutdown");
-    }
-    #[cfg(not(unix))]
-    child.kill().unwrap();
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(status.success(), "startup child exited with {status}");
-            return;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "startup child exited with {status}");
+                return;
+            }
+            if Instant::now() >= deadline {
+                child.kill().unwrap();
+                panic!("startup child did not stop after a shutdown request");
+            }
+            thread::sleep(Duration::from_millis(20));
         }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            panic!("startup child did not stop after a shutdown request");
-        }
-        thread::sleep(Duration::from_millis(20));
     }
 }

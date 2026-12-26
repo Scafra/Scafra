@@ -131,10 +131,13 @@ jobs:
         with:
           node-version: 22
       - run: npm install --global typescript@5.9
+      # install-action no longer knows kubeconform; the release of its author, checked.
       - if: matrix.script == 'check-kubernetes'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: kubeconform
+        run: |
+          curl -sSfLo kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
+          echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  kubeconform.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tar.gz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - if: matrix.script == 'check-editor'
         run: rustup component add rust-analyzer
       - if: matrix.script == 'check-install'
@@ -215,6 +218,9 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
+      # The tests start Keycloak and OpenLDAP at their first login, inside a
+      # request. Downloading them there takes longer than a request may.
+      - run: docker pull --quiet keycloak/keycloak:26.4 && docker pull --quiet osixia/openldap:1.5.0
       - env:
           SCAFRA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/scafra_test
           SCAFRA_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/test

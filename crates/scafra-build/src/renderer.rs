@@ -230,7 +230,7 @@ fn render_resource_set(model: &GraphModel, output: &mut String) {
         );
         line!(
             output,
-            "                if let Err(error) = ::scafra::core::AsyncResource::shutdown({target}, reason, policy).await {{ failures.push(::scafra::core::ProviderFailure::cleanup_failure({:?}, {:?}, error)); }}",
+            "                if let Some(failure) = ::scafra::core::__private::shut_down({target}, {:?}, {:?}, reason, policy).await {{ failures.push(failure); }}",
             node.provider, node.source
         );
         line!(output, "            }}");

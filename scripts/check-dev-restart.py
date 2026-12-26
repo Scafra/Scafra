@@ -81,7 +81,8 @@ def check(project, command, port, is_new):
 
 
 def main():
-    scafra = sys.argv[1] if len(sys.argv) > 1 else None
+    # The command runs in the folder of the new project, so a relative path must be made whole.
+    scafra = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else None
     with tempfile.TemporaryDirectory(prefix="dev-restart-") as folder:
         new = [scafra] if scafra else ["cargo", "run", "--quiet", "--manifest-path", str(ROOT / "crates/scafra-cli/Cargo.toml"), "--"]
         subprocess.run([*new, "new", "restart", "--kind", "web"], cwd=folder, env=ENVIRONMENT, check=True, stdout=subprocess.DEVNULL)

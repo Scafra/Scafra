@@ -248,6 +248,42 @@ fn keeps_published_dependency_fallback_when_checkout_crate_is_missing() {
     );
 }
 
+/// On macOS the temporary folder is behind a link (`/var` to `/private/var`).
+/// The path to a local crate must lead there from the folder the link names.
+#[cfg(unix)]
+#[test]
+fn local_dependency_path_leads_to_the_crate_from_behind_a_link() {
+    let root = test_directory("linked-project");
+    // Deeper than the link, like `/private/var` and `/var`.
+    let real = root.join("private").join("real");
+    fs::create_dir_all(&real).unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let project = link.join("deeper").join("generated-app");
+
+    let line = local_dependency(&project, "scafra").unwrap().unwrap();
+    let written = line
+        .strip_prefix("scafra = { path = \"")
+        .and_then(|rest| rest.strip_suffix("\" }"))
+        .unwrap();
+    fs::create_dir_all(&project).unwrap();
+    // The file system follows the link at `..`.
+    let followed = project.join(written).join("Cargo.toml");
+    assert!(followed.is_file(), "{} from {line}", followed.display());
+    // Cargo does not: it removes a `..` with the name before it.
+    let mut counted = PathBuf::new();
+    for part in project.join(written).join("Cargo.toml").components() {
+        match part {
+            std::path::Component::ParentDir => {
+                counted.pop();
+            }
+            part => counted.push(part),
+        }
+    }
+    assert!(counted.is_file(), "{} from {line}", counted.display());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn generates_each_fixed_starter_shape() {
     let root = test_directory("shapes");

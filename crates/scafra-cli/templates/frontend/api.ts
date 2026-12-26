@@ -10,9 +10,13 @@
  * slow to count in a large table.
  */
 export interface Slice {
+  /** Whether there is a page after this one. */
   hasNext: boolean;
+  /** The rows. */
   items: Array<Task>;
+  /** The number of the page, counted from 0. */
   page: number;
+  /** How many rows a page has. */
   size: number;
 }
 

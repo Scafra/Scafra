@@ -168,6 +168,27 @@ pub mod __private {
             .expect("the generated graph constructs every live dependency once")
     }
 
+    /// Shuts one resource down and records its failure.
+    ///
+    /// The generated graph calls this instead of matching on the result of
+    /// `AsyncResource::shutdown` itself: rust-analyzer 1.101 cannot infer the
+    /// error of an `async fn` that implements the trait's `impl Future`, and
+    /// marks every application with a resource as wrong. Here the error is the
+    /// associated type of a generic parameter, which it does follow.
+    pub async fn shut_down<T: super::AsyncResource>(
+        resource: &T,
+        provider: &'static str,
+        source: &'static str,
+        reason: scafra_foundation::ShutdownReason,
+        policy: scafra_foundation::ShutdownPolicy,
+    ) -> Option<crate::ProviderFailure> {
+        resource
+            .shutdown(reason, policy)
+            .await
+            .err()
+            .map(|error| crate::ProviderFailure::cleanup_failure(provider, source, error))
+    }
+
     /// The configuration did not select one provider.
     #[derive(Debug, thiserror::Error)]
     #[error("{0}")]
