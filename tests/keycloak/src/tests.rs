@@ -106,3 +106,58 @@ async fn a_login_belongs_to_one_browser(app: TestApp) {
         .await
         .assert_status(400);
 }
+
+// The browser comes back from the provider, another site, and a strict cookie
+// would stay behind.
+#[scafra::test(config("security.session.same_site" = "strict"))]
+#[should_panic(expected = "set `security.session.same_site: lax`")]
+async fn a_strict_session_cookie_does_not_start(app: TestApp) {
+    drop(app);
+}
+
+fn state(address: &str) -> &str {
+    let state = address.split("state=").nth(1).expect("a state");
+    state.split('&').next().unwrap_or(state)
+}
+
+#[scafra::test]
+async fn old_tabs_and_a_cancelled_login_let_nobody_in(app: TestApp) {
+    let shop = app.browser();
+    let begin = shop.get("/login/oidc").await.assert_status(303);
+    let first = begin.header("location").expect("the provider").to_owned();
+    // A browser keeps five logins that have begun. The first one is forgotten.
+    let mut last = String::new();
+    for _ in 0..5 {
+        let begin = shop.get("/login/oidc").await.assert_status(303);
+        last = begin.header("location").expect("the provider").to_owned();
+    }
+    let back = sign_in(&browser(), &first, "ada").await;
+    shop.get(own(&back)).await.assert_status(400);
+    shop.get("/orders").await.assert_status(303);
+
+    // The user pressed cancel at the provider, which sends the right state.
+    let cancelled = format!(
+        "/login/oidc/callback?error=access_denied&state={}",
+        state(&last)
+    );
+    shop.get(&cancelled).await.assert_status(400);
+    shop.get("/orders").await.assert_status(303);
+}
+
+// The provider does not send the claim that names the user: nobody comes in.
+#[scafra::test(config("oidc.name_claim" = "no_such_claim"))]
+async fn a_user_without_a_name_does_not_come_in(app: TestApp) {
+    let shop = app.browser();
+    let begin = shop.get("/login/oidc").await.assert_status(303);
+    let address = begin.header("location").expect("the provider");
+    let back = sign_in(&browser(), address, "ada").await;
+    shop.get(own(&back)).await.assert_status(500);
+    shop.get("/orders").await.assert_status(303);
+}
+
+#[scafra::test]
+async fn a_logout_without_a_login_stays_here(app: TestApp) {
+    let end = app.browser().post("/logout/oidc").await.assert_status(303);
+    let address = end.header("location").expect("somewhere");
+    assert!(!address.contains("realms"), "{address}");
+}

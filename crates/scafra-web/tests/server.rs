@@ -146,7 +146,9 @@ async fn public_server_serves_http_drains_active_requests_and_releases_listener(
     drop(reservation);
 
     let (shutdown_handle, shutdown) = shutdown_channel();
-    let policy = ShutdownPolicy::new(Duration::from_secs(2), true);
+    // Windows refuses a connection to a closed port only after about two
+    // seconds, and the request must still be draining then.
+    let policy = ShutdownPolicy::new(Duration::from_secs(10), true);
     let server = tokio::spawn(serve_on_with_shutdown(address, shutdown, policy));
 
     let mut connection = connect_when_ready(address).await;

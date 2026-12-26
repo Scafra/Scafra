@@ -334,7 +334,9 @@ async fn active_requests_drain_before_a_clean_shutdown() {
         listener,
         router,
         async move { Ok(shutdown.await) },
-        ShutdownPolicy::new(Duration::from_secs(1), true),
+        // Windows refuses a connection to a closed port only after about two
+        // seconds, and the request must still be draining then.
+        ShutdownPolicy::new(Duration::from_secs(10), true),
     ));
 
     let mut connection = TcpStream::connect(address)

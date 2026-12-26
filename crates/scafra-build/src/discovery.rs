@@ -119,11 +119,14 @@ fn read_source(
     })?;
     Ok(SourceFile {
         module_path,
+        // `/` on every system, as in the other places that name a source.
         source_label: path
             .strip_prefix(manifest_dir)
             .unwrap_or(path)
-            .display()
-            .to_string(),
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
         syntax,
     })
 }

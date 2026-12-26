@@ -399,7 +399,8 @@ mod sqlite {
         let folder = folder("tenant-rows");
         let url = format!("sqlite://{}/rows.db?mode=rwc", folder.display());
         check(scafra::Db::connect(&url, &options(false)).await.unwrap()).await;
-        std::fs::remove_dir_all(folder).unwrap();
+        // Windows does not remove a file that a connection still has open.
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -414,7 +415,8 @@ mod sqlite {
                 .unwrap(),
         )
         .await;
-        std::fs::remove_dir_all(folder).unwrap();
+        // Windows does not remove a file that a connection still has open.
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// Two files show where a query went.
@@ -452,6 +454,7 @@ mod sqlite {
             read(TransactionOptions::new().read_only()).await.unwrap(),
             ["main"]
         );
-        std::fs::remove_dir_all(folder).unwrap();
+        // Windows does not remove a file that a connection still has open.
+        let _ = std::fs::remove_dir_all(folder);
     }
 }

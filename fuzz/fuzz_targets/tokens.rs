@@ -7,7 +7,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hmac::{Hmac, KeyInit, Mac};
 use libfuzzer_sys::fuzz_target;
 use scafra_fuzz::{enters, SECRET};
-use serde_json::Value;
+use serde::Deserialize;
 use sha2::Sha256;
 
 fn signed(head: &str, claims: &str, secret: &[u8]) -> String {
@@ -17,17 +17,29 @@ fn signed(head: &str, claims: &str, secret: &[u8]) -> String {
     format!("Bearer {text}.{}", URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
 }
 
+#[derive(Deserialize)]
+struct Head {
+    alg: String,
+}
+
+/// Other claims are ignored, as the application does: a claim it does not know,
+/// such as a number too large for JSON in Rust, does not make a token wrong.
+#[derive(Deserialize)]
+struct Times {
+    exp: Option<f64>,
+    nbf: Option<f64>,
+}
+
 /// Read again here, in the simplest way: is this token for now?
 fn is_valid(head: &str, claims: &str) -> bool {
-    let (Ok(head), Ok(claims)) = (serde_json::from_str::<Value>(head), serde_json::from_str::<Value>(claims)) else {
+    let (Ok(head), Ok(claims)) = (serde_json::from_str::<Head>(head), serde_json::from_str::<Times>(claims)) else {
         return false;
     };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970").as_secs() as f64;
     // The clocks of two computers may differ by a minute.
-    let time = |name| claims.get(name).map(|time| time.as_f64());
-    head["alg"] == "HS256"
-        && time("exp").flatten().is_some_and(|end| end >= now - 62.0)
-        && time("nbf").flatten().is_none_or(|begin| begin <= now + 62.0)
+    head.alg == "HS256"
+        && claims.exp.is_some_and(|end| end >= now - 62.0)
+        && claims.nbf.is_none_or(|begin| begin <= now + 62.0)
 }
 
 /// A token that is right in every way opens the route. Otherwise the target

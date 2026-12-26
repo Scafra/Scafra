@@ -1,2 +1,4 @@
+# Text is LF on every system, as the tests and templates compare it.
+* text=auto eol=lf
 # Fuzz seeds are exact bytes (multipart bodies need CRLF).
 fuzz/seeds/** -text
