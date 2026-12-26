@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: "17 4 * * *"
 
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -35,6 +39,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: fuzz
+          workspaces: "fuzz -> target"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz

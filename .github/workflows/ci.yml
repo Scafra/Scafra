@@ -1,8 +1,16 @@
 name: CI
 
 on:
+  # A pull request is tested as a pull request; a push to its branch as well
+  # would run everything twice.
   push:
+    branches: [main]
   pull_request:
+
+# A new push makes the run for the one before it useless.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,6 +27,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check compatibility policy
         run: |
@@ -64,6 +75,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: postgres
       - name: Run the same tests on PostgreSQL, MySQL and SQLite
         env:
           SCAFRA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/scafra_test
@@ -73,9 +88,15 @@ jobs:
   applications:
     name: Applications with containers
     runs-on: ubuntu-latest
+    # One target folder for all of them: what they share is built once.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@nextest
       - name: A shop, also as a release build
         run: cargo test --manifest-path tests/shop/Cargo.toml --locked
@@ -127,6 +148,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: tools
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -150,6 +175,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo build -p scafra-cli --locked
       - run: python3 scripts/check-dev-restart.py target/debug/scafra
 
@@ -161,6 +189,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-semver-checks
@@ -172,6 +203,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-hack
@@ -188,6 +222,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Every failure of a platform at once, not one per run.
       - run: cargo test --workspace --all-features --locked --no-fail-fast
 
@@ -216,6 +253,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/coverage"
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
@@ -237,6 +278,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: "examples/${{ matrix.example }} -> target"
       - run: cargo test --manifest-path examples/${{ matrix.example }}/Cargo.toml --workspace --locked
 
   documentation:
@@ -245,6 +290,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: python3 scripts/guide-code.py --check
       - run: python3 scripts/build-docs.py
 
@@ -266,6 +314,11 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: consumers
+          cache-targets: false
       - name: Check policy against consumer compiler
         run: python3 scripts/check-api-policy.py --rust "${{ matrix.rust }}"
       - name: Fetch locked registry dependencies
