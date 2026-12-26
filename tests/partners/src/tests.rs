@@ -312,14 +312,34 @@ async fn an_instance_hears_through_redis_what_another_removes(redis: Redis) {
     };
     let (one, two) = (instance(), instance());
     let (one, two) = (one.cache("prices"), two.cache("prices"));
-    // Until both listen, the memory is emptied now and then.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Each empties its memory once it listens. A slow machine takes longer than
+    // any fixed pause, so wait until Redis counts both, and then for the
+    // emptying that follows right after.
+    let mut server = redis.connection();
+    loop {
+        let counted: Vec<(String, i64)> = scafra_redis::redis::cmd("PUBSUB")
+            .arg("NUMSUB")
+            .arg("two-instances:caches")
+            .query_async(&mut server)
+            .await
+            .unwrap();
+        if counted
+            .first()
+            .is_some_and(|(_, listeners)| *listeners >= 2)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
     one.put("pen", 1).await;
+    // `two` hears of the put, and forgets what it read while the news was on
+    // the way. Only what it reads after that stays in its memory.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(two.get::<i32>("pen").await, Some(1));
 
     // Nobody hears of a change that is made behind the caches.
     let key = "two-instances:cache:prices:\"pen\"";
-    let mut server = redis.connection();
     server.set::<_, _, ()>(key, "5").await.unwrap();
     assert_eq!(two.get::<i32>("pen").await, Some(1));
 
