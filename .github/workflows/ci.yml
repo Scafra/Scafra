@@ -188,7 +188,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --workspace --all-features --locked
+      # Every failure of a platform at once, not one per run.
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
 
   coverage:
     name: At least 85 % of the core, data and security is tested

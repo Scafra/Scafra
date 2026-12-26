@@ -1210,7 +1210,14 @@ mod sqlite {
     async fn empty_database(connections: u32) -> Db {
         let path = std::env::temp_dir().join(format!("{}.db", unique_name()));
         let url = format!("sqlite://{}", path.display());
-        Db::connect(&url, &options(connections)).await.unwrap()
+        // A writer waits for the others up to the busy timeout, which is the
+        // acquire timeout. Two seconds are too few for many writers on the
+        // slower disks of Windows.
+        let options = PoolOptions {
+            acquire_timeout: Duration::from_secs(10),
+            ..options(connections)
+        };
+        Db::connect(&url, &options).await.unwrap()
     }
 
     suite!(
