@@ -7,6 +7,8 @@ use std::{
 };
 
 use anyhow::{bail, Context, Result};
+use scafra_config::ConfigLoader;
+use scafra_dev::{BuildErrors, DevPort, ErrorServer, BUILD_ERRORS};
 
 pub(crate) fn ensure_destination_available(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
@@ -55,15 +57,34 @@ pub(crate) fn local_dependency(project: &Path, package: &str) -> Result<Option<S
         return Ok(None);
     }
     let project = absolute_path(project)?;
-    let local_crate = fs::canonicalize(&local_crate).with_context(|| {
+    let local_crate = canonical(&local_crate).with_context(|| {
         format!(
             "could not resolve local dependency {}",
             local_crate.display()
         )
     })?;
-    let relative = relative_path(&project, &local_crate)?;
-    let relative = manifest_path(&relative)?;
-    Ok(Some(format!("{package} = {{ path = \"{relative}\" }}")))
+    let path = if path_prefix(&project) == path_prefix(&local_crate) {
+        manifest_path(&relative_path(&project, &local_crate)?)?
+    } else {
+        // Another drive on Windows. No relative path leads there.
+        let path = local_crate
+            .to_str()
+            .context("local dependency path contains non-UTF-8 text")?;
+        escape_toml_basic_string(path)
+    };
+    Ok(Some(format!("{package} = {{ path = \"{path}\" }}")))
+}
+
+/// Like `fs::canonicalize`. On Windows that begins with `\\?\`, which neither
+/// Cargo nor a container runtime writes, so nothing would be the same path.
+pub(crate) fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let path = fs::canonicalize(path)?;
+    let plain = path
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|text| text.as_bytes().get(1) == Some(&b':'))
+        .map(PathBuf::from);
+    Ok(plain.unwrap_or(path))
 }
 
 fn absolute_path(path: &Path) -> Result<PathBuf> {
@@ -180,6 +201,9 @@ pub(crate) fn run_cargo(subcommand: &str) -> Result<()> {
     Ok(())
 }
 
+/// Each file with its time and size.
+pub(crate) type Snapshot = Vec<(PathBuf, Option<SystemTime>, u64)>;
+
 /// Runs the application and restarts it when source or configuration files change.
 pub(crate) fn run_dev(
     config_dir: Option<PathBuf>,
@@ -206,40 +230,107 @@ pub(crate) fn run_dev(
         }
     });
     let mut snapshot = project_snapshot(&root, selected_config.as_deref())?;
-    let mut child = spawn_dev_process(set_config_dir, set_config_file, selected_config.as_deref())?;
-    println!("Scafra dev: watching src, Cargo.toml, Cargo.lock, and resources");
+    let errors = BuildErrors::of(&root);
+    let mut running = Running {
+        child: None,
+        error_page: None,
+        address: server_address(&root, selected_config.as_deref()),
+        errors,
+        port: DevPort::of(&root),
+    };
+    println!(
+        "Scafra dev: watching src, migrations, tests, Cargo.toml, Cargo.lock and the configuration"
+    );
+    let start = |running: &mut Running| -> Result<()> {
+        if !running
+            .errors
+            .build()
+            .context("could not start cargo build")?
+        {
+            running.build_failed();
+            return Ok(());
+        }
+        running.stop();
+        running.child = Some(spawn_dev_process(
+            set_config_dir,
+            set_config_file,
+            selected_config.as_deref(),
+            &running.errors,
+            &mut running.port,
+        )?);
+        Ok(())
+    };
+    start(&mut running)?;
 
     loop {
         thread::sleep(poll_interval);
         let current = project_snapshot(&root, selected_config.as_deref())?;
-        let changed = current != snapshot;
-        snapshot = current;
-
-        if changed {
-            println!("\nScafra dev: watched file changed, restarting application...\n");
-            stop_child(&mut child);
-            child = spawn_dev_process(set_config_dir, set_config_file, selected_config.as_deref())?;
-            continue;
-        }
-
-        if child.try_wait()?.is_some() {
-            println!("\nScafra dev: application stopped; waiting for the next change...");
-            loop {
-                thread::sleep(poll_interval);
-                let current = project_snapshot(&root, selected_config.as_deref())?;
-                if current != snapshot {
-                    snapshot = current;
-                    println!("\nScafra dev: change detected, restarting application...\n");
-                    child = spawn_dev_process(
-                        set_config_dir,
-                        set_config_file,
-                        selected_config.as_deref(),
-                    )?;
-                    break;
-                }
+        if current != snapshot {
+            snapshot = current;
+            println!("\nScafra dev: watched file changed, building...\n");
+            running.address = server_address(&root, selected_config.as_deref());
+            start(&mut running)?;
+        } else if let Some(child) = &mut running.child {
+            running.port.follow();
+            if child.try_wait()?.is_some() {
+                running.child = None;
+                running.port.release();
+                println!("\nScafra dev: application stopped; waiting for the next change...");
             }
         }
     }
+}
+
+/// The newest version that could be built.
+struct Running {
+    child: Option<Child>,
+    /// Answers in place of the application while there is no version to run.
+    error_page: Option<ErrorServer>,
+    address: (String, u16),
+    errors: BuildErrors,
+    port: DevPort,
+}
+
+impl Running {
+    fn build_failed(&mut self) {
+        if self.child.is_some() {
+            println!("\nScafra dev: the build failed; the previous version is still running\n");
+            return;
+        }
+        let (host, port) = &self.address;
+        if self.error_page.is_none() {
+            // Without the page, the terminal still has the errors.
+            self.error_page = ErrorServer::start((host, *port), self.errors.clone()).ok();
+        }
+        if self.error_page.is_some() {
+            println!("\nScafra dev: the build failed; see http://{host}:{port}\n");
+        } else {
+            println!("\nScafra dev: the build failed; waiting for the next change...\n");
+        }
+    }
+
+    fn stop(&mut self) {
+        self.error_page = None;
+        if let Some(child) = self.child.take() {
+            self.port.end(child);
+        }
+    }
+}
+
+/// Where the application would answer.
+fn server_address(root: &Path, selected_config: Option<&Path>) -> (String, u16) {
+    let loader = match selected_config {
+        Some(path) if path.is_dir() => ConfigLoader::new().config_dir(path),
+        Some(path) => ConfigLoader::new().file(path),
+        None => ConfigLoader::new().root(root),
+    };
+    let setting = |key: &str| loader.lookup(key).ok().flatten();
+    (
+        setting("server.host").unwrap_or_else(|| "127.0.0.1".to_owned()),
+        setting("server.port")
+            .and_then(|port| port.parse().ok())
+            .unwrap_or(8080),
+    )
 }
 
 pub(crate) fn resolve_poll_interval(
@@ -270,10 +361,13 @@ fn spawn_dev_process(
     set_config_dir: bool,
     set_config_file: bool,
     selected_config: Option<&Path>,
+    errors: &BuildErrors,
+    port: &mut DevPort,
 ) -> Result<Child> {
     let mut command = Command::new("cargo");
     command
-        .arg("run")
+        .args(["run", "--quiet"])
+        .env(BUILD_ERRORS, errors.file())
         // The CLI is already the development supervisor. This prevents the
         // embedded Scafra supervisor from nesting another watcher inside it.
         .env("SCAFRA_DEV_CHILD", "1");
@@ -288,20 +382,13 @@ fn spawn_dev_process(
             command.env("SCAFRA_CONFIG_FILE", path);
         }
     }
+    port.give(&mut command);
     command.spawn().context("could not start cargo run")
 }
 
-fn stop_child(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn project_snapshot(
-    root: &Path,
-    selected_config: Option<&Path>,
-) -> Result<Vec<(PathBuf, Option<SystemTime>, u64)>> {
+pub(crate) fn project_snapshot(root: &Path, selected_config: Option<&Path>) -> Result<Snapshot> {
     let mut files = Vec::new();
-    for directory in ["src", "examples", "tests"] {
+    for directory in ["src", "migrations", "examples", "tests"] {
         let path = root.join(directory);
         if path.exists() {
             collect_snapshot_files(&path, &mut files)?;
@@ -333,10 +420,7 @@ fn project_snapshot(
     Ok(files)
 }
 
-fn collect_configuration_candidates(
-    directory: &Path,
-    files: &mut Vec<(PathBuf, Option<SystemTime>, u64)>,
-) -> Result<()> {
+fn collect_configuration_candidates(directory: &Path, files: &mut Snapshot) -> Result<()> {
     for entry in fs::read_dir(directory).with_context(|| {
         format!(
             "could not read configuration directory {}",
@@ -364,19 +448,13 @@ fn collect_configuration_candidates(
     Ok(())
 }
 
-fn add_snapshot_directory(
-    path: &Path,
-    files: &mut Vec<(PathBuf, Option<SystemTime>, u64)>,
-) -> Result<()> {
+fn add_snapshot_directory(path: &Path, files: &mut Snapshot) -> Result<()> {
     let metadata = fs::metadata(path)?;
     files.push((path.to_owned(), metadata.modified().ok(), metadata.len()));
     Ok(())
 }
 
-fn collect_snapshot_files(
-    path: &Path,
-    files: &mut Vec<(PathBuf, Option<SystemTime>, u64)>,
-) -> Result<()> {
+fn collect_snapshot_files(path: &Path, files: &mut Snapshot) -> Result<()> {
     for entry in fs::read_dir(path).with_context(|| format!("could not read {}", path.display()))? {
         let entry = entry?;
         let entry_path = entry.path();
@@ -398,14 +476,11 @@ fn collect_snapshot_files(
 fn is_watched_file(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|extension| extension.to_str()),
-        Some("rs" | "yml" | "yaml" | "properties")
+        Some("rs" | "sql" | "yml" | "yaml" | "toml" | "properties" | "html")
     )
 }
 
-fn add_snapshot_file(
-    path: &Path,
-    files: &mut Vec<(PathBuf, Option<SystemTime>, u64)>,
-) -> Result<()> {
+fn add_snapshot_file(path: &Path, files: &mut Snapshot) -> Result<()> {
     let metadata = fs::metadata(path)?;
     files.push((path.to_owned(), metadata.modified().ok(), metadata.len()));
     Ok(())

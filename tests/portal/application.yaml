@@ -1,0 +1,17 @@
+security:
+  enabled: true
+  session:
+    enabled: true
+    login_path: /login
+  audit:
+    database: true
+  # The least that is allowed, so that the tests are quick.
+  passwords:
+    memory_kib: 8192
+    iterations: 1
+  basic:
+    username: robot
+    password: only-for-tests
+data:
+  tenants:
+    from: user

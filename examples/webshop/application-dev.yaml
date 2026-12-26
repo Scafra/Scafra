@@ -1,0 +1,12 @@
+# Only for your own computer. Mail is not sent. You find it at /_scafra.
+shop:
+  url: http://127.0.0.1:8080
+  # Made when there is nobody on the staff yet.
+  first_staff_email: staff@example.com
+  first_staff_password: a nordhus password
+payments:
+  provider: test
+security:
+  session:
+    # Safari does not accept safe cookies from an address without HTTPS.
+    secure: false

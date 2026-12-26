@@ -1,0 +1,32 @@
+[package]
+name = "scafra-notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Notifications of Scafra applications by mail, database, webhook and live channel"
+
+[features]
+default = []
+# Messages to `scafra-channels`.
+live = ["dep:scafra-channels"]
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["scafra/sqlite"]
+
+[dependencies]
+base64.workspace = true
+hmac = "0.13"
+scafra = { workspace = true, features = ["data", "jobs", "security"] }
+scafra-channels = { workspace = true, optional = true }
+scafra-client.workspace = true
+scafra-mail.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid = { workspace = true, features = ["v4"] }
+
+[package.metadata.docs.rs]
+all-features = true

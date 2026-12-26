@@ -2,7 +2,7 @@
 
 Policy revision 2, proposed for maintainer approval through issue #16.
 Implementation reviewed at `264b5c3`, based on merged PR #104 / issue #103. The workspace is
-currently **0.1.0**, not a released stable 1.0 framework. Approval of this policy
+currently **2.0.0-rc.4**, not a released stable 1.0 framework. Approval of this policy
 accepts the rules for evaluating releases; it does not freeze every candidate
 signature or approve the 1.0 release itself. The final inventory must be approved
 again at the 1.0 release commit after the dependencies below are resolved.
@@ -58,12 +58,13 @@ syntax and behavior, rather than every syntax that happens to parse today.
 | HTTP — stable candidate | `ControllerPrefix`, `ControllerRoutes`, `ControllerRegistration`, `RouteMetadata`, `JsonBody<T>` extractor, `AppError` (including challenge-carrying `Unauthorized(AuthenticationChallenge)`), `AuthenticationChallenge::{bearer,basic}`, `WebError`, `ServerError`, root `Result<T>` (web only), and neutral `foundation::http_error::HttpError` classification/serialization; Axum 0.8 / Tower 0.5 interoperation via `scafra::web::{axum,tower}`. The [HTTP error contract](http-errors.md), including AppError validation redaction, Forbidden/PublicValidation variants and structured security/timeout responses, is implemented pre-1.0 behavior; final maintainer approval and resource-limit policy remain freeze gates (#12/#19); see the freeze gates below. An upstream incompatible exposed type change needs a Scafra major release. | [web exports](../crates/scafra-web/src/lib.rs), [JSON](../crates/scafra-web/src/json.rs), [errors](../crates/scafra-web/src/errors.rs) |
 | Router composition — stable candidate | `RouterOptions`, `build_router_with_options`, `finish_router_with_options`, `validate_routes_with_options`, `operational_router`, `finish_managed_router`, `guard_axum_router`, `FinalizedRouter::{nest,into_router}`, existing feature-gated builders and serving adapters. Raw/global serving applies inherited security to arbitrary routes; managed finalization preserves generated route-local policies and requires explicit guards for handwritten routes. Finalized serving avoids duplicate finalization. Metadata is required for validation, not URI-based policy reconstruction. | [routing.rs](../crates/scafra-web/src/routing.rs), [server.rs](../crates/scafra-web/src/server.rs), [composition guide](modules.md#configuration-and-fail-closed-security) |
 | Security — stable candidate | `SecurityConfig`, `BasicAuthConfig`, `JwtConfig`, policy declarations, public security layering/context APIs. Disabled by default at runtime; explicit protected routes reject unavailable/disabled enforcement. Role groups combine AND, names within a group OR; scopes AND. JWT signature, algorithm, expiration and configured issuer/audience validation precede claims. JWKS cache/rotation and fail-closed rules follow the security guide. No fallback from invalid JWT to Basic/static bearer. | [security exports](../crates/scafra-security/src/lib.rs), [security guide](security.md) |
-| Startup — stable candidate | `#[scafra::main]` is an HTTP entrypoint requiring `web`; `run`, `router_options`, `run_with_router`, `run_with_resources`, `run_with_finalized_router`, `run_with_finalized_resources`, `run_with_loader`, `run_with_loader_and_resources`, `StartupError` and `kind()`. Config validation precedes resource creation/listening. Graceful serving, `shutdown_channel`, shutdown handles/futures and `ServerOutcome` are supported. Resource ownership survives serving and startup failure. | [startup.rs](../crates/scafra/src/startup.rs), [main expansion](../crates/scafra-macros/src/main.rs) |
+| Startup — stable candidate | `#[scafra::main]` is an HTTP entrypoint requiring `web`; `run`, `router_options`, `run_with_router`, `run_with_resources`, `run_with_finalized_router`, `run_with_finalized_resources`, `run_with_loader`, `run_with_loader_and_resources`, `StartupError` and `kind()`. Config validation precedes resource creation/listening. Graceful serving, `shutdown_channel`, shutdown handles/futures and `ServerOutcome` are supported. Resource ownership survives serving and startup failure. | [startup.rs](../crates/scafra/src/startup.rs), [main expansion](../crates/scafra-macros/src/main_macro.rs) |
 | Scheduler — stable candidate | `SchedulerConfig`, task config/registration, `register_scheduled_task!`, `Scheduler::{try_start,start,metrics,shutdown_handle,stop,shutdown}`, metrics/errors/handle. Fixed-delay non-overlap on Tokio's blocking pool; shutdown joins callbacks. A non-returning callback can block shutdown indefinitely. | [scheduler](../crates/scafra-scheduler/src/lib.rs), [guide](guides/scheduler.md) |
 | Operations — stable candidate | Actuator config, endpoint selection, health registry/errors/check future, `register_health_check!`, router APIs, readiness/liveness/health/info/metrics behavior. Endpoint selection and independent bearer guard remain explicit. Unknown configured readiness checks fail; they cannot silently report healthy. | [actuator exports](../crates/scafra-actuator/src/lib.rs), [module reference](modules.md) |
 | Optional extensions — experimental | `OptionalExtensionRegistration`, `ConfiguredExtensionRegistration`; BootUI `start`, `start_with_config`, `layer`, `try_layer_with_config`, `try_layer_with_config_and_profile`, `BootUiConfig`, `BootUiPolicyError`, dashboard HTML/JSON schema. Explicit selection is retained; peer/local-only protection and allow-listed snapshots remain mandatory even while APIs evolve. | [BootUI](../crates/scafra-bootui/src/lib.rs), [extension registration](../crates/scafra-config/src/extensions.rs) |
 | Build tooling — stable candidate / experimental | `discover`, `discover_graph` and documented output inclusion/composition are candidates. `BuildContext`, `BuildExtension`, `BuildOutput`, pipeline/error types, `run_extensions`, `discover_with_extensions`, `discover_graph_with_extensions`, `render_application_graph` are experimental custom pipeline APIs. | [build exports](../crates/scafra-build/src/lib.rs), [extensions](../crates/scafra-build/src/extensions.rs) |
 | CLI — stable candidate / experimental | `new` and its four kinds, explicit `--features`, `check`, `dev` command/exit behavior and compilable generated manifests are candidates. Exact template text, console wording and debug auto-reload supervisor behavior are experimental. `service` currently generates HTTP, not a supervised worker. CLI is a binary, not a Rust library API. | [CLI](../crates/scafra-cli/src/cli.rs), [generated code](generated-code.md) |
+| HTTP/3 and hot patching — experimental | The features `http3` and `hotpatch`, `server.tls.http3`, `server.tls.http3_public_port`, `Http3Options` and `scafra dev --hot`. They use libraries before 1.0 and can change in a minor release, or go away. The routes, the login and the limits of an application are the same with HTTP/3. | [http3.rs](../crates/scafra-web/src/http3.rs), [hot.rs](../crates/scafra-cli/src/hot.rs) |
 | Internal implementation | `__private`, `__scafra_if_*`, `__scafra_require_web!`, generated route handlers/registration helpers, raw inventory access, parser/renderer modules and intermediate build models. The listed component/post-processor/controller registration records remain candidates; optional/configured extension registrations remain experimental; reaching inventory through a hidden re-export is internal. | [feature adapters](../crates/scafra/src/feature_macros.rs), [private facade](../crates/scafra/src/private.rs), [renderer](../crates/scafra-build/src/renderer.rs) |
 | Future / unsupported | Supervised HTTP-free worker entrypoint (#49), runtime reflection/service lookup, automatic database repository behavior, PostgreSQL integration, browser sessions and static inline/file JWKS. Scheduler-only/core usage works with an application-owned runner; it is not the future worker runner. | [architecture](architecture.md), [security limits](security.md) |
 
@@ -78,7 +79,7 @@ re-scoped by maintainers before the 1.0 freeze; issue #16 does not implement the
 | [#12](https://github.com/Scafra/Scafra/issues/12) HTTP errors | The [HTTP error contract](http-errors.md) retains `{code,message}` JSON, with shared typed classification across AppError, JsonBody, visible security/actuator denials and processing timeouts; hidden 404/native fallbacks/health documents have explicit exceptions. See [local review](architecture/issue-12-review.md) for evidence. | Approve typed conversion, status/payload/schema and redaction across validation, authentication, authorization, limits and internal failures. Revisit AppError/WebError/ServerError, JsonBody rejection and related exports before freezing. |
 | [#19](https://github.com/Scafra/Scafra/issues/19) resource protection | CFG-01 implements a configurable 1 MiB extractor/streaming ceiling, 30-second processing default with explicit null opt-out, and managed connection/header policies. See the [configuration reference](configuration-reference.md) and [audit](architecture/configurability-audit.md). | Review implemented limits, documented post-response/unread-body boundaries, connection ownership and route ceilings against CFG-01 evidence before freezing. Revisit ServerConfig, RouterOptions and serving/finalization signatures as needed. |
 | [#15](https://github.com/Scafra/Scafra/issues/15) generated releases | Source/path and staged archive consumers exist. | Verify all CLI templates and commands against actual published release packages outside the workspace. |
-| [#33](https://github.com/Scafra/Scafra/issues/33) MSRV/targets | Existing 1.88 consumer matrix and Linux source/runtime checks. | Approve release compiler/target coverage and fresh dependency-resolution evidence; original 1.82 issue wording is historical. |
+| [#33](https://github.com/Scafra/Scafra/issues/33) MSRV/targets | Existing 1.94 consumer matrix and Linux source/runtime checks. | Approve release compiler/target coverage and fresh dependency-resolution evidence; original 1.82 issue wording is historical. |
 | [#42](https://github.com/Scafra/Scafra/issues/42) RC/upgrade | Local consumer/package checks are not final artifact evidence. | Verify exact RC and final artifacts and a representative upgrade, then approve the final inventory/features/config/behavior. |
 
 Before 1.0, these changes use the current pre-release/0.x rules rather than the
@@ -207,6 +208,7 @@ incompatible lines or bypassing dependency requirements has no guarantee.
 | `scafra` | Preferred application dependency: candidates at root, `prelude`, `core`, `config`, `foundation`, feature-selected `web`, `actuator`, `bootui`; the last remains experimental. |
 | `scafra-core` | Supported direct HTTP-free dependency for listed core contracts. |
 | `scafra-foundation` | Supported direct dependency for shared policies, logging and metadata; one type identity across re-exports. |
+| `scafra-plan` | Internal: the few types that the macros share with an application. Use them through the packages above. |
 | `scafra-config` | Supported direct typed loader/properties dependency; select its own integration features. |
 | `scafra-web` | Supported direct HTTP/router/server dependency with its own feature set; macros still require facade paths. |
 | `scafra-security` | Supported direct root configuration, policy and middleware API, with own jwt/jwks opt-ins. Private submodules are internal. |
@@ -265,14 +267,86 @@ of the review boundary, not just the feature names.
 
 <!-- compatibility-contract -->
 ```toml
-msrv = "1.88"
+msrv = "1.94"
 verified_target = "x86_64-unknown-linux-gnu"
-packages = ["scafra", "scafra-core", "scafra-foundation", "scafra-config", "scafra-web", "scafra-security", "scafra-actuator", "scafra-scheduler", "scafra-bootui", "scafra-macros", "scafra-build", "scafra-cli"]
+packages = [
+  "scafra",
+  "scafra-actuator",
+  "scafra-admin",
+  "scafra-ai",
+  "scafra-batch",
+  "scafra-bootui",
+  "scafra-build",
+  "scafra-cache",
+  "scafra-channels",
+  "scafra-cli",
+  "scafra-client",
+  "scafra-config",
+  "scafra-config-aws",
+  "scafra-config-azure",
+  "scafra-config-google",
+  "scafra-config-vault",
+  "scafra-core",
+  "scafra-data",
+  "scafra-data-seaorm",
+  "scafra-dev",
+  "scafra-devui",
+  "scafra-flags",
+  "scafra-foundation",
+  "scafra-graphql",
+  "scafra-grpc",
+  "scafra-grpc-build",
+  "scafra-jobs",
+  "scafra-keys",
+  "scafra-languages",
+  "scafra-macros",
+  "scafra-mail",
+  "scafra-mcp",
+  "scafra-messaging",
+  "scafra-messaging-amqp",
+  "scafra-messaging-kafka",
+  "scafra-messaging-nats",
+  "scafra-notifications",
+  "scafra-openapi",
+  "scafra-plan",
+  "scafra-proxy",
+  "scafra-redis",
+  "scafra-scheduler",
+  "scafra-security",
+  "scafra-security-ldap",
+  "scafra-security-oidc",
+  "scafra-security-saml",
+  "scafra-session",
+  "scafra-storage",
+  "scafra-telemetry",
+  "scafra-views",
+  "scafra-web",
+]
 
 [features]
 default = []
-web = ["dep:scafra-web", "dep:tokio", "dep:axum"]
+worker = ["dep:tokio", "dep:scafra-dev", "scafra-foundation/clock"]
+jobs = ["worker", "dep:scafra-jobs", "scafra-macros/jobs"]
+telemetry = ["worker", "dep:scafra-telemetry"]
+devui = ["web", "dep:scafra-devui", "dep:tower"]
+web = ["worker", "dep:scafra-web", "dep:axum", "scafra-data?/web"]
+tls = ["web", "scafra-web/tls"]
+http3 = ["tls", "scafra-web/http3"]
+hotpatch = ["web", "dep:dioxus-devtools", "scafra-macros/hotpatch"]
+brotli = ["web", "scafra-web/brotli"]
+openapi = ["web", "dep:scafra-openapi", "scafra-config/openapi", "scafra-web/openapi", "scafra-data?/openapi"]
+postgres = ["data", "scafra-data/postgres"]
+mysql = ["data", "scafra-data/mysql"]
+sqlite = ["data", "scafra-data/sqlite"]
+data = ["worker", "dep:scafra-data", "scafra-jobs?/data", "scafra-config/data", "scafra-macros/sql"]
+uuid = ["scafra-data?/uuid", "scafra-openapi?/uuid"]
+chrono = ["scafra-data?/chrono", "scafra-openapi?/chrono"]
+decimal = ["scafra-data?/decimal", "scafra-openapi?/decimal"]
+test = ["security", "scafra-web/test", "dep:futures-util", "dep:tokio-tungstenite", "dep:tower", "dep:hyper", "dep:hyper-util"]
+mimalloc = ["dep:mimalloc"]
+starter-api = ["openapi", "postgres", "jwks", "actuator", "devui"]
 security = ["web", "dep:scafra-security", "scafra-config/security", "scafra-web/security"]
+accounts = ["security", "scafra-web/passwords", "scafra-security/passwords", "scafra-security/totp"]
 jwt = ["security", "scafra-security/jwt", "scafra-config/jwt", "scafra-web/jwt"]
 jwks = ["jwt", "scafra-security/jwks", "scafra-config/jwks", "scafra-web/jwks"]
 actuator = ["web", "dep:scafra-actuator", "scafra-config/actuator", "scafra-web/actuator"]
@@ -331,14 +405,15 @@ policy. Ordinary compatible private dependency fixes are allowed.
 
 ## MSRV and targets
 
-The declared minimum is **Rust/Cargo 1.88**, verified with **1.88.0**. It covers
+The declared minimum is **Rust/Cargo 1.94**, set by SQLx 0.9 and
+its dependencies. It covers
 published library APIs under supported features, procedural macro/build host
 code, and CLI consumers on the tested target. At least one dependency resolution
 satisfying the declared ranges must work on it, following [Cargo dependency support expectations](https://doc.rust-lang.org/cargo/reference/rust-version.html#support-expectations).
 It does not mean every future
-version allowed by broad third-party ranges supports 1.88. A library's workspace
+version allowed by broad third-party ranges supports 1.94. A library's workspace
 lock is not imposed on downstream applications. For a clean consumer, resolve
-on 1.88, retain its lock, and use compatible dependency versions if a newer
+on 1.94, retain its lock, and use compatible dependency versions if a newer
 transitive package raises its MSRV; report regressions with the resolution.
 Release review must check clean and locked consumers, adjust lower bounds or
 compatible constraints as necessary, and never use `--ignore-rust-version` as
@@ -347,7 +422,7 @@ proof. Do not force unnecessary upper bounds/exact pins on the whole ecosystem.
 The Scafra source syntax minimum, declared dependency policy minimum, a
 particular lockfile's minimum, and release-CI-verified minimum are different.
 Historical downresolved 1.82 experiments are not a 1.82 support claim. CI's
-existing 1.88 consumer matrix regenerates locks offline using cached registry
+existing 1.94 consumer matrix regenerates locks offline using cached registry
 metadata, seeded from the workspace; this is useful independent resolution,
 but not proof of every latest online resolution. #33 owns continued compiler/
 target verification; its issue's original 1.82 text predates #103.
@@ -356,13 +431,13 @@ target verification; its issue's original 1.82 text predates #103.
 
 | Alternative | Benefit | Maintenance cost / limitation |
 | --- | --- | --- |
-| A. Rust 1.88 for all 1.x | Strong compiler predictability for existing users. | Potentially years of old dependency/compiler maintenance; security fixes or Tokio/Axum dependency evolution could force source-compatible major releases or forks. No staffing evidence justifies that promise. |
+| A. Rust 1.94 for all 1.x | Strong compiler predictability for existing users. | Potentially years of old dependency/compiler maintenance; security fixes or Tokio/Axum dependency evolution could force source-compatible major releases or forks. No staffing evidence justifies that promise. |
 | B. Managed evolution in minor releases | Keeps patch-line compiler stability while allowing justified dependency/security/source evolution without unrelated API breaks. | Users must review compiler changes when taking minors; requires rationale, notice and fresh verification. |
 | C. Fixed compiler support window | A defined window (for example the last four stable Rust releases) gives a predictable cadence. | Moving time boundary and recurring compiler/CI decisions even without a demonstrated need. No window is adopted here. |
 
 **Recommendation/proposed decision: B**, pending explicit maintainer approval;
 see [ADR-002](architecture/adr-002-compatibility-policy.md). Keep the current
-`rust-version = "1.88"`. A later 1.x **minor** may raise MSRV only with a named
+`rust-version = "1.94"`. A later 1.x **minor** may raise MSRV only with a named
 source/dependency/security need, an explanation of why the old compiler cannot
 reasonably be retained, and an explicit maintainer decision. Announce old/new
 floors and affected packages/features in the change proposal and RC/upgrade
@@ -379,7 +454,7 @@ compiler can constrain Scafra to the last compatible minor and keep a compatible
 lockfile, but this does not promise backports or recommend retaining a vulnerable
 resolution. #43 governs security triage; no LTS, staffing or automatic support
 window is invented. This rule separates compiler support from Rust source API
-compatibility and avoids an unsupported multi-year 1.88 commitment.
+compatibility and avoids an unsupported multi-year 1.94 commitment.
 
 Development-only tools, Clippy/rustfmt and tests use current stable unless an
 MSRV check explicitly includes them; the consumer promise includes build
@@ -388,7 +463,7 @@ its compiler, scope and reason in release notes without raising library MSRV.
 
 | Support term | Scope and obligation |
 | --- | --- |
-| Officially tested | Linux x86_64 GNU, `x86_64-unknown-linux-gnu`: Ubuntu CI, stable workspace checks and Rust 1.88 isolated consumers/runtime. This is the sole current verified target. |
+| Officially tested | Linux x86_64 GNU, `x86_64-unknown-linux-gnu`: Ubuntu CI, stable workspace checks and Rust 1.94 isolated consumers/runtime. This is the sole current verified target. |
 | Expected to work | Native macOS/Windows with compatible Rust/dependencies; source has non-Unix signal and platform filesystem branches, but no CI evidence here. No release support guarantee or equivalent SIGTERM claim. |
 | Community supported | Other targets with downstream reports/patches; no currently designated additional verified triple. Promotion requires reproducible build/runtime CI and maintainer acceptance under #33. |
 | Unsupported | wasm/browser, bare-metal/no_std and other environments lacking required std/network/runtime facilities; no framework runtime guarantee. |
@@ -419,7 +494,7 @@ or Python dependency is required (Python 3.11+ already used by modular scripts).
 | Item/signature/trait/re-export removal | Existing public API integration tests and representative graph/consumer compilation; maintainer diff of public signatures against prior release, for both minimal and enabled APIs. Tests do not enumerate every public item. |
 | Macro generated API | Macro UI compile-fail/pass tests, build graph fixtures (overrides, ownership, async rollback) and real facade macro external consumers. Preserve supported expansion, not token snapshots alone. |
 | Features/defaults | Policy checker, isolated consumer forbidden-normal-package assertions and negative feature/config suite; all-features workspace alone cannot prove isolation. |
-| MSRV | Existing Rust 1.88 CI consumer matrix plus locked workspace check locally/release review; clean published consumer resolution evidence required for RC. |
+| MSRV | Existing Rust 1.94 CI consumer matrix plus locked workspace check locally/release review; clean published consumer resolution evidence required for RC. |
 | Packages/CLI | Publish DAG checker, staged archive verification and two registry-source macro consumers; CLI generated-project tests. #15/#42 additionally require actual published packages without path overrides and all templates. |
 | Security/behavior | Security/JWT/JWKS and nested-route regressions, negative feature-union configuration tests, live denial/readiness/SIGTERM/resource cleanup consumers. Review behavior and migration beyond compilation. |
 

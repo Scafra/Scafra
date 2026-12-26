@@ -33,6 +33,7 @@ fn runtime_initialization_uses_the_first_backtrace_policy() {
     let first_config = LoggingConfig {
         level: LogLevel::Off,
         backtrace: BacktraceMode::Off,
+        ..LoggingConfig::default()
     };
     let output = Arc::new(Mutex::new(Vec::new()));
     let writer_output = Arc::clone(&output);
@@ -49,6 +50,7 @@ fn runtime_initialization_uses_the_first_backtrace_policy() {
         init_runtime_logging(&LoggingConfig {
             level: LogLevel::Trace,
             backtrace: BacktraceMode::Errors,
+            ..LoggingConfig::default()
         });
         assert!(
             capture_error_backtrace().is_none(),

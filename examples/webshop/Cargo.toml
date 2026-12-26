@@ -1,0 +1,22 @@
+[package]
+name = "webshop"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A shop with a basket, a checkout and pages for the staff"
+
+[workspace]
+
+[dependencies]
+askama = "0.16"
+scafra = { path = "../../crates/scafra", features = ["accounts", "actuator", "chrono", "devui", "jobs", "mimalloc", "security", "sqlite", "web"] }
+scafra-mail = { path = "../../crates/scafra-mail" }
+scafra-session = { path = "../../crates/scafra-session", features = ["database"] }
+scafra-views = { path = "../../crates/scafra-views" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }
+
+[build-dependencies]
+scafra-build = { path = "../../crates/scafra-build" }

@@ -4,14 +4,7 @@ use std::{
 };
 
 use crate::errors::GraphError;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum GraphNodeKind {
-    Bean,
-    Service,
-    Component,
-    Repository,
-    Controller,
-}
+pub use scafra_plan::GraphNodeKind;
 
 /// Static metadata for one typed graph provider.
 ///
@@ -19,24 +12,33 @@ pub enum GraphNodeKind {
 /// composition calls concrete Rust functions and constructors directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraphNodeDescriptor {
+    /// The function or the struct that makes it.
     pub provider: &'static str,
+    /// The type that it makes.
     pub output: &'static str,
+    /// Where it is written.
     pub source: &'static str,
+    /// What kind of component it is.
     pub kind: GraphNodeKind,
 }
 
 /// Static metadata for one dependency edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraphEdgeDescriptor {
+    /// The component that needs something.
     pub consumer: &'static str,
+    /// The type that it needs.
     pub dependency: &'static str,
+    /// Where the component is written.
     pub source: &'static str,
 }
 
 /// The complete static graph emitted by an opted-in build script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GraphDescriptor {
+    /// Every component.
     pub nodes: &'static [GraphNodeDescriptor],
+    /// What they need of each other.
     pub edges: &'static [GraphEdgeDescriptor],
 }
 

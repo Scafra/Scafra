@@ -9,5 +9,10 @@ description = "Framework-neutral lifecycle and application abstractions for Scaf
 
 [dependencies]
 scafra-foundation.workspace = true
+scafra-plan.workspace = true
 inventory.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time"] }

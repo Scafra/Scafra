@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package shelf.v1;
+
+// What is on the shelves.
+service Shelf {
+  rpc Find(FindItem) returns (Item);
+  rpc All(AllItems) returns (stream Item);
+  rpc Clear(AllItems) returns (AllItems);
+}
+
+message FindItem {
+  string name = 1;
+}
+
+message AllItems {}
+
+message Item {
+  string name = 1;
+  int64 amount = 2;
+  // Who asked.
+  string seen_by = 3;
+}

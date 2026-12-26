@@ -1,0 +1,387 @@
+//! Every way through the pages, as a browser sees it.
+
+use std::time::Duration;
+
+use scafra::{prelude::*, security::totp, test::TestResponse};
+use scafra_mail::{KeptMail, Outbox};
+
+const EMAIL: &str = "ada@example.com";
+const PASSWORD: &str = "a correct horse";
+
+fn mail(app: &TestApp, to: &str) -> KeptMail {
+    app.shared::<Outbox>().last_to(to).expect("a mail")
+}
+
+/// The path of the link in the last mail to somebody.
+fn link(app: &TestApp, to: &str) -> String {
+    let mail = mail(app, to);
+    let link = mail.link().expect("a link");
+    link.replace("http://127.0.0.1:8080", "")
+}
+
+async fn send(browser: &TestApp, path: &str, fields: &[(&str, &str)]) -> TestResponse {
+    browser.post(path).form(fields).await
+}
+
+async fn register(app: &TestApp, browser: &TestApp, email: &str) -> String {
+    let form = [("name", "Ada"), ("email", email), ("password", PASSWORD)];
+    send(browser, "/register", &form).await.assert_status(303);
+    app.settle().await;
+    link(app, email)
+}
+
+/// A browser of somebody who has registered and is signed in.
+async fn signed_in(app: &TestApp, email: &str) -> TestApp {
+    let browser = app.browser();
+    let link = register(app, &browser, email).await;
+    let answer = send(&browser, &link, &[("password", PASSWORD)]).await;
+    assert_eq!(answer.assert_status(303).header("location"), Some("/"));
+    browser
+}
+
+async fn login(browser: &TestApp, password: &str) -> TestResponse {
+    send(
+        browser,
+        "/login",
+        &[("email", EMAIL), ("password", password)],
+    )
+    .await
+}
+
+#[scafra::test]
+async fn a_person_registers_with_a_mail(app: TestApp) {
+    let browser = app.browser();
+    let link = register(&app, &browser, EMAIL).await;
+    let page = browser.get("/login").await.text();
+    assert!(page.contains("We have sent you a mail"));
+    // Nobody is a user before the mail was read.
+    login(&browser, PASSWORD).await.assert_status(422);
+    // The link alone is not enough.
+    browser.get(&link).await.assert_status(200);
+    send(&browser, &link, &[("password", "wrong")])
+        .await
+        .assert_status(422);
+    send(&browser, &link, &[("password", PASSWORD)])
+        .await
+        .assert_status(303);
+    let page = browser.get("/").await.assert_status(200).text();
+    assert!(page.contains("Hello Ada") && page.contains("Your account is ready"));
+    // It works once.
+    let other = app.browser();
+    send(&other, &link, &[("password", PASSWORD)])
+        .await
+        .assert_status(422);
+}
+
+#[scafra::test]
+async fn mistakes_are_shown_at_the_field_and_the_rest_stays(app: TestApp) {
+    let form = [
+        ("name", "Ada"),
+        ("email", "nowhere"),
+        ("password", PASSWORD),
+    ];
+    let page = send(&app.browser(), "/register", &form)
+        .await
+        .assert_status(422)
+        .text();
+    assert!(page.contains(r#"value="Ada""#));
+    assert!(page.contains(r#"aria-describedby="email-error""#));
+    assert!(page.contains(r#"id="email-error""#));
+    assert!(!page.contains(PASSWORD));
+    let form = [("name", "Ada"), ("email", EMAIL), ("password", "short")];
+    let page = send(&app.browser(), "/register", &form)
+        .await
+        .assert_status(422)
+        .text();
+    assert!(page.contains(r#"id="password-error""#));
+}
+
+#[scafra::test]
+async fn nobody_learns_who_has_an_account(app: TestApp) {
+    signed_in(&app, EMAIL).await;
+    let browser = app.browser();
+    let form = [("name", "Eve"), ("email", EMAIL), ("password", PASSWORD)];
+    send(&browser, "/register", &form).await.assert_status(303);
+    app.settle().await;
+    assert!(mail(&app, EMAIL).subject.contains("already"));
+
+    let known = send(&browser, "/password/forgot", &[("email", EMAIL)]).await;
+    let unknown = send(
+        &browser,
+        "/password/forgot",
+        &[("email", "who@example.com")],
+    )
+    .await;
+    assert_eq!(known.header("location"), unknown.header("location"));
+    app.settle().await;
+    assert!(app.shared::<Outbox>().last_to("who@example.com").is_none());
+}
+
+#[scafra::test]
+async fn login_goes_back_to_the_page_and_logout_ends_it(app: TestApp) {
+    signed_in(&app, EMAIL).await;
+    let browser = app.browser();
+    let answer = browser.get("/account").await.assert_status(303);
+    assert_eq!(answer.header("location"), Some("/login?next=/account"));
+    let page = browser.get("/login?next=/account").await.text();
+    assert!(page.contains(r#"name="next" value="/account""#));
+
+    let page = login(&browser, "wrong").await.assert_status(422).text();
+    assert!(page.contains("is wrong"));
+    let form = [
+        ("email", EMAIL),
+        ("password", PASSWORD),
+        ("next", "/account"),
+    ];
+    let answer = send(&browser, "/login", &form).await;
+    assert_eq!(answer.header("location"), Some("/account"));
+    browser.get("/account").await.assert_status(200);
+    send(&browser, "/logout", &[]).await.assert_status(303);
+    browser.get("/account").await.assert_status(303);
+
+    // A link cannot send people to another site after the login.
+    let form = [
+        ("email", EMAIL),
+        ("password", PASSWORD),
+        ("next", "//evil.example"),
+    ];
+    let answer = send(&app.browser(), "/login", &form).await;
+    assert_eq!(answer.header("location"), Some("/"));
+}
+
+#[scafra::test]
+async fn a_form_on_another_site_changes_nothing(app: TestApp) {
+    let browser = signed_in(&app, EMAIL).await;
+    let answer = browser
+        .post("/notes")
+        .header("sec-fetch-site", "cross-site")
+        .form(&[("text", "from elsewhere")])
+        .await;
+    answer.assert_status(403);
+    assert!(!browser.get("/").await.text().contains("from elsewhere"));
+}
+
+#[scafra::test]
+async fn a_forgotten_password_is_replaced(app: TestApp) {
+    let old = signed_in(&app, EMAIL).await;
+    let browser = app.browser();
+    send(&browser, "/password/forgot", &[("email", EMAIL)])
+        .await
+        .assert_status(303);
+    app.settle().await;
+    let link = link(&app, EMAIL);
+    assert!(link.starts_with("/password/reset/"));
+    send(&browser, &link, &[("password", "short")])
+        .await
+        .assert_status(422);
+    let form = [("password", "a brand new horse")];
+    send(&browser, &link, &form).await.assert_status(303);
+    // Every device is signed out, and the link and the old password are used up.
+    old.get("/account").await.assert_status(303);
+    send(&browser, &link, &form).await.assert_status(422);
+    login(&browser, PASSWORD).await.assert_status(422);
+    login(&browser, "a brand new horse")
+        .await
+        .assert_status(303);
+}
+
+#[scafra::test]
+async fn a_link_for_a_new_password_gets_too_old(app: TestApp) {
+    signed_in(&app, EMAIL).await;
+    let browser = app.browser();
+    send(&browser, "/password/forgot", &[("email", EMAIL)])
+        .await
+        .assert_status(303);
+    app.settle().await;
+    let link = link(&app, EMAIL);
+    app.advance(Duration::from_secs(61 * 60)).await;
+    send(&browser, &link, &[("password", "a brand new horse")])
+        .await
+        .assert_status(422);
+}
+
+#[scafra::test]
+async fn a_password_is_changed_by_its_owner(app: TestApp) {
+    let browser = signed_in(&app, EMAIL).await;
+    let other = app.browser();
+    login(&other, PASSWORD).await.assert_status(303);
+    let form = [("old_password", "wrong"), ("password", "a brand new horse")];
+    let page = send(&browser, "/account/password", &form)
+        .await
+        .assert_status(422)
+        .text();
+    assert!(page.contains(r#"id="old_password-error""#));
+    let form = [
+        ("old_password", PASSWORD),
+        ("password", "a brand new horse"),
+    ];
+    send(&browser, "/account/password", &form)
+        .await
+        .assert_status(303);
+    browser.get("/account").await.assert_status(200);
+    other.get("/account").await.assert_status(303);
+    app.settle().await;
+    assert!(mail(&app, EMAIL).text.contains("password was changed"));
+}
+
+fn now(app: &TestApp) -> i64 {
+    app.clock().clock().unix_millis() / 1000
+}
+
+/// Turns the second factor on, and answers with the secret and a recovery code.
+async fn second_factor(app: &TestApp, browser: &TestApp) -> (String, String) {
+    let page = browser
+        .get("/account/second-factor")
+        .await
+        .assert_status(200)
+        .text();
+    let secret = between(&page, r#"<code id="secret">"#, "<");
+    send(browser, "/account/second-factor", &[("code", "000000")])
+        .await
+        .assert_status(422);
+    let code = totp::code(&secret, now(app)).unwrap();
+    let page = send(browser, "/account/second-factor", &[("code", &code)]).await;
+    let recovery = between(&page.assert_status(200).text(), "<li><code>", "<");
+    (secret, recovery)
+}
+
+fn between(page: &str, start: &str, end: &str) -> String {
+    let rest = page.split_once(start).expect(start).1;
+    rest.split_once(end).expect(end).0.to_owned()
+}
+
+#[scafra::test]
+async fn a_second_factor_is_asked_for(app: TestApp) {
+    let browser = signed_in(&app, EMAIL).await;
+    let (secret, recovery) = second_factor(&app, &browser).await;
+
+    let phone = app.browser();
+    let answer = login(&phone, PASSWORD).await.assert_status(303);
+    assert_eq!(answer.header("location"), Some("/login/code"));
+    phone.get("/account").await.assert_status(303);
+    // The code that turned it on cannot be used again.
+    let code = totp::code(&secret, now(&app)).unwrap();
+    send(&phone, "/login/code", &[("code", &code)])
+        .await
+        .assert_status(422);
+    app.advance(Duration::from_secs(60)).await;
+    let code = totp::code(&secret, now(&app)).unwrap();
+    send(&phone, "/login/code", &[("code", &code)])
+        .await
+        .assert_status(303);
+    phone.get("/account").await.assert_status(200);
+
+    // Without the phone.
+    for expected in [303, 422] {
+        let lost = app.browser();
+        login(&lost, PASSWORD).await.assert_status(303);
+        send(&lost, "/login/code", &[("code", &recovery)])
+            .await
+            .assert_status(expected);
+    }
+
+    send(
+        &phone,
+        "/account/second-factor/remove",
+        &[("password", "wrong")],
+    )
+    .await
+    .assert_status(422);
+    send(
+        &phone,
+        "/account/second-factor/remove",
+        &[("password", PASSWORD)],
+    )
+    .await
+    .assert_status(303);
+    let answer = login(&app.browser(), PASSWORD).await;
+    assert_eq!(answer.header("location"), Some("/"));
+}
+
+#[scafra::test]
+async fn codes_cannot_be_guessed(app: TestApp) {
+    let browser = signed_in(&app, EMAIL).await;
+    let (secret, _) = second_factor(&app, &browser).await;
+    app.advance(Duration::from_secs(20 * 60)).await;
+    let guesser = app.browser();
+    login(&guesser, PASSWORD).await.assert_status(303);
+    for _ in 0..5 {
+        send(&guesser, "/login/code", &[("code", "000000")])
+            .await
+            .assert_status(422);
+    }
+    // Now the right code does not help either.
+    let code = totp::code(&secret, now(&app)).unwrap();
+    let page = send(&guesser, "/login/code", &[("code", &code)]).await;
+    assert!(page.assert_status(422).text().contains("Too many tries"));
+}
+
+#[scafra::test]
+async fn the_password_alone_does_not_open_the_code_page(app: TestApp) {
+    let browser = app.browser();
+    let answer = browser.get("/login/code").await.assert_status(303);
+    assert_eq!(answer.header("location"), Some("/login"));
+}
+
+#[scafra::test]
+async fn passwords_cannot_be_guessed(app: TestApp) {
+    let browser = app.browser();
+    for _ in 0..10 {
+        login(&browser, "wrong").await.assert_status(422);
+    }
+    login(&browser, "wrong").await.assert_status(429);
+}
+
+#[scafra::test]
+async fn notes_change_with_and_without_javascript(app: TestApp) {
+    let browser = signed_in(&app, EMAIL).await;
+    send(&browser, "/notes", &[("text", "<b>first</b>")])
+        .await
+        .assert_status(303);
+    let page = browser.get("/").await.text();
+    assert!(page.contains("&#60;b&#62;first") && page.contains("<html"));
+
+    let part = browser
+        .post("/notes")
+        .header("hx-request", "true")
+        .form(&[("text", "second")])
+        .await
+        .assert_status(200)
+        .text();
+    assert!(part.contains("second") && !part.contains("<html"));
+    let part = browser
+        .post("/notes")
+        .header("hx-request", "true")
+        .form(&[("text", "")])
+        .await
+        .assert_status(422)
+        .text();
+    assert!(part.contains(r#"id="text-error""#) && !part.contains("<html"));
+}
+
+#[scafra::test]
+async fn notes_belong_to_one_person(app: TestApp) {
+    let ada = signed_in(&app, EMAIL).await;
+    send(&ada, "/notes", &[("text", "a secret")])
+        .await
+        .assert_status(303);
+    let bob = signed_in(&app, "bob@example.com").await;
+    assert!(!bob.get("/").await.text().contains("a secret"));
+    send(&bob, "/notes/1/remove", &[]).await.assert_status(404);
+    send(&ada, "/notes/1/remove", &[]).await.assert_status(303);
+    assert!(!ada.get("/").await.text().contains("a secret"));
+}
+
+#[scafra::test]
+async fn people_get_pages_and_programs_get_json(app: TestApp) {
+    let browser = signed_in(&app, EMAIL).await;
+    let page = browser.get("/nowhere").await.assert_status(404);
+    assert!(page.text().contains("There is no such page"));
+    let policy = page.header("content-security-policy").expect("a policy");
+    assert!(policy.contains("default-src 'self'"));
+    let answer = app.get("/account").await.assert_status(401);
+    assert!(answer
+        .header("content-type")
+        .expect("a type")
+        .contains("json"));
+}

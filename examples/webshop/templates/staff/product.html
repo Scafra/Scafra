@@ -1,0 +1,35 @@
+{% extends "staff/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block main %}
+<h1>{{ title }}</h1>
+<form method="post" class="narrow">
+<input type="hidden" {{ form.field("version") }}>
+<label for="name">Name</label>
+<input id="name" required {{ form.field("name") }}>
+{{ form.error_text("name") }}
+<label for="description">Description</label>
+<textarea id="description" rows="4" required {{ form.blank_field("description") }}>{{ form.text("description") }}</textarea>
+{{ form.error_text("description") }}
+<label for="category">Category</label>
+<select id="category" {{ form.blank_field("category") }}>
+{% for category in crate::catalog::Category::ALL %}
+<option {{ form.option("category", category.key()) }}>{{ category.title() }}</option>
+{% endfor %}
+</select>
+{{ form.error_text("category") }}
+<div class="pair">
+<div>
+<label for="price">Price with VAT, in kr.</label>
+<input id="price" inputmode="decimal" required {{ form.field("price") }}>
+{{ form.error_text("price") }}
+</div>
+<div>
+<label for="stock">In stock</label>
+<input id="stock" type="number" min="0" required {{ form.field("stock") }}>
+{{ form.error_text("stock") }}
+</div>
+</div>
+<label class="check"><input type="checkbox" {{ form.choice("visible", "on") }}> Show it in the shop</label>
+<button>Save</button>
+</form>
+{% endblock %}

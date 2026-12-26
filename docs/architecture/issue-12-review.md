@@ -221,7 +221,7 @@ observations below were executed by the primary agent.
 
 Required skill bodies were missing from `.agents/skills` in this checkout.
 Read-only copies were located under
-`/home/steffenp/.local/share/Trash/files/.agents/skills` and used for design,
+`/home/user/.local/share/Trash/files/.agents/skills` and used for design,
 Rust, security, API compatibility, macro-consumer, performance and verification review.
 No outside-repository file was restored or modified.
 

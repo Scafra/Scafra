@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scafra Dev UI</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/_scafra/page.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to the content</a>
+  <header>
+    <h1 id="name">Scafra</h1>
+    <p id="version"></p>
+  </header>
+  <nav aria-label="Pages"><ul id="pages"></ul></nav>
+  <main id="content" tabindex="-1">
+    <div class="bar">
+      <h2 id="title"></h2>
+      <label>Filter <input id="filter" type="search"></label>
+    </div>
+    <p id="message" role="status"></p>
+    <div id="actions"></div>
+    <div id="view"><noscript>The Dev UI needs JavaScript.</noscript></div>
+  </main>
+  <script src="/_scafra/page.js"></script>
+</body>
+</html>

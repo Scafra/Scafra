@@ -1,0 +1,5 @@
+scafra:
+  import: ["optional:folder:/nowhere"]
+shop:
+  name: from the file
+  limit: 1

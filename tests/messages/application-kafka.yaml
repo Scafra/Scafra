@@ -1,0 +1,4 @@
+kafka:
+  options:
+    # A member that disappears is missed sooner than the 45 seconds of Kafka.
+    session.timeout.ms: "6000"

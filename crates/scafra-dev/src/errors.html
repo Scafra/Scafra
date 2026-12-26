@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The build failed</title>
+<style>
+  :root { color-scheme: light dark; --line: #d9d4ce; --own: #c2410c; }
+  @media (prefers-color-scheme: dark) { :root { --line: #3b3733; --own: #fb923c; } }
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 70rem; padding: 2rem 1rem; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  p { margin: 0 0 1.5rem; }
+  pre { border: 1px solid var(--line); border-radius: .5rem; font: 14px/1.5 ui-monospace, monospace; overflow-x: auto; padding: 1rem; }
+  pre.own { border-color: var(--own); border-width: 2px; }
+</style>
+</head>
+<body>
+<h1>The build failed</h1>
+<p>Save a change to try again. This page updates by itself.</p>
+<!--ERRORS-->
+<script>
+  let last;
+  setInterval(async () => {
+    try {
+      const response = await fetch(location.href, { headers: { accept: "text/html" }, cache: "no-store" });
+      const text = await response.text();
+      if (response.headers.get("x-scafra-build") !== "failed" || last !== undefined && last !== text) location.reload();
+      last = text;
+    } catch { /* the application restarts */ }
+  }, 1000);
+</script>
+</body>
+</html>

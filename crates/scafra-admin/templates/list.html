@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+{% if let Some(address) = new_address %}<p><a class="button" href="{{ address }}">New</a></p>{% endif %}
+{% if !filters.is_empty() %}
+<form class="filters" method="get">
+{% for filter in filters %}
+<label>{{ filter.title }}
+{% if filter.choices.is_empty() %}<input name="{{ filter.name }}" value="{{ filter.value }}">
+{% else %}<select name="{{ filter.name }}"><option value="">all</option>
+{% for choice in filter.choices %}<option{% if *choice == filter.value %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select>{% endif %}
+</label>
+{% endfor %}
+{% if !sort.is_empty() %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
+<button>Search</button>
+</form>
+{% endif %}
+{% if rows.is_empty() %}<p class="quiet">There are no rows.</p>{% else %}
+<div class="scroll"><table>
+<thead><tr>
+{% for column in columns %}<th scope="col">{% if let Some(address) = column.address %}<a href="{{ address }}">{{ column.title }}{{ column.mark }}</a>{% else %}{{ column.title }}{% endif %}</th>{% endfor %}
+<th scope="col"><span class="hidden">Open</span></th>
+</tr></thead>
+<tbody>
+{% for row in rows %}<tr>
+{% for cell in row.cells %}<td>{% if let Some(address) = cell.address %}<a href="{{ address }}">{{ cell.text }}</a>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}
+<td><a href="{{ row.address }}" aria-label="Open {{ row.id }}">Open</a></td>
+</tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+<p class="pages">
+{% if let Some(address) = previous %}<a href="{{ address }}" rel="prev">Previous</a>{% endif %}
+{% if let Some(address) = next %}<a href="{{ address }}" rel="next">Next</a>{% endif %}
+</p>
+{% endblock %}

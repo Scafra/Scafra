@@ -1,0 +1,6 @@
+error: a `#[transactional]` function must return a Result: `Ok` commits and `Err` rolls back
+         help: `scafra explain SCF0306` tells more
+ --> tests/mistakes/transactional_without_a_result.rs:4:1
+  |
+4 | async fn pay() {}
+  | ^^^^^^^^^^^^^^

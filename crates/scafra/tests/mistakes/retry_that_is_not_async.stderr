@@ -1,0 +1,6 @@
+error: a function with `#[retry]` must be async
+         help: `scafra explain SCF0209` tells more
+ --> tests/mistakes/retry_that_is_not_async.rs:4:1
+  |
+4 | fn fetch() -> Result<(), std::io::Error> {
+  | ^^

@@ -1,0 +1,14 @@
+{% extends "signed_in.html" %}
+{% block title %}Second factor{% endblock %}
+{% block main %}
+<h1>Second factor</h1>
+<form method="post" action="/account/second-factor" class="card">
+<p>Scan the picture with an app for codes, such as the one in your phone.</p>
+<img class="code" src="{{ picture }}" alt="A picture with the secret for your app" width="220" height="220">
+<p>Or write this in the app: <code id="secret">{{ secret }}</code></p>
+<label for="code">The code from the app</label>
+<input id="code" inputmode="numeric" autocomplete="one-time-code" required {{ form.blank_field("code") }}>
+{{ form.error_text("code") }}
+<button>Turn it on</button>
+</form>
+{% endblock %}

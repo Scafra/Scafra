@@ -1,0 +1,20 @@
+[package]
+name = "bench-scafra"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+askama = "0.16"
+scafra = { path = "../../crates/scafra", features = ["postgres", "jwt", "mimalloc"] }
+scafra-views = { path = "../../crates/scafra-views" }
+serde = { version = "1", features = ["derive"] }
+
+[build-dependencies]
+scafra-build = { path = "../../crates/scafra-build" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

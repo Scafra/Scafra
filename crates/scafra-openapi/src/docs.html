@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API</title>
+<style>
+:root { color-scheme: light dark; --line: color-mix(in srgb, currentColor 18%, transparent); --soft: color-mix(in srgb, currentColor 6%, transparent); }
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 2rem 1rem 4rem; max-width: 60rem; font: 16px/1.5 system-ui, sans-serif; }
+h1 { margin: 0; font-size: 1.6rem; }
+h2 { margin: 2rem 0 .5rem; font-size: 1.1rem; }
+h3 { margin: 1rem 0 .3rem; font-size: .95rem; }
+details { border: 1px solid var(--line); border-radius: .5rem; margin: .5rem 0; }
+summary { display: flex; flex-wrap: wrap; gap: .75rem; align-items: baseline; padding: .6rem .8rem; cursor: pointer; }
+summary:focus-visible { outline: 3px solid Highlight; }
+.method { min-width: 4rem; font: 700 .8rem ui-monospace, monospace; }
+code, pre, textarea, input { font: .9rem ui-monospace, monospace; }
+.body { padding: 0 .8rem .8rem; border-top: 1px solid var(--line); }
+pre { overflow: auto; padding: .7rem; background: var(--soft); border-radius: .4rem; }
+label { display: block; margin: .5rem 0; }
+input, textarea { display: block; width: 100%; padding: .45rem; border: 1px solid var(--line); border-radius: .3rem; background: Canvas; color: CanvasText; }
+button { padding: .5rem 1rem; font: inherit; cursor: pointer; }
+.muted { opacity: .75; }
+</style>
+</head>
+<body>
+<header><h1 id="title">API</h1><p class="muted" id="version"></p></header>
+<label>Authorization header <input id="authorization" autocomplete="off" placeholder="Bearer …"></label>
+<main id="operations"><p>Loading…</p></main>
+<script>
+const element = (name, properties = {}, ...children) => {
+  const node = Object.assign(document.createElement(name), properties);
+  node.append(...children);
+  return node;
+};
+const resolve = (api, schema) => schema && schema.$ref
+  ? schema.$ref.split("/").slice(1).reduce((node, key) => node[key], api) : schema;
+const example = (api, input, depth = 0) => {
+  const schema = resolve(api, input) || {};
+  if (depth > 6) return null;
+  if ("default" in schema) return schema.default;
+  if (schema.enum) return schema.enum[0];
+  if ("const" in schema) return schema.const;
+  const choice = schema.oneOf || schema.anyOf || schema.allOf;
+  if (choice) return example(api, choice[0], depth + 1);
+  const type = Array.isArray(schema.type) ? schema.type[0] : schema.type;
+  if (type === "object" || schema.properties) return Object.fromEntries(
+    Object.entries(schema.properties || {}).map(([key, value]) => [key, example(api, value, depth + 1)]));
+  if (type === "array") return [example(api, schema.items, depth + 1)];
+  if (type === "integer" || type === "number") return schema.minimum ?? 0;
+  if (type === "boolean") return false;
+  if (type === "null") return null;
+  return schema.format === "email" ? "name@example.com" : "text";
+};
+const typeName = (schema) => {
+  if (!schema) return "";
+  if (schema.$ref) return schema.$ref.split("/").pop();
+  return [schema.type].flat().filter(Boolean).join(" or ") || "value";
+};
+const operation = (api, path, method, details) => {
+  const inputs = [];
+  const body = element("div", { className: "body" });
+  if (details.description) body.append(element("p", { textContent: details.description }));
+  for (const parameter of details.parameters || []) {
+    const input = element("input");
+    inputs.push([parameter, input]);
+    body.append(element("label", {}, `${parameter.name} (${parameter.in}, ${typeName(parameter.schema)}${parameter.required ? ", required" : ""})`, input));
+  }
+  const media = details.requestBody?.content?.["application/json"];
+  let text;
+  if (media) {
+    text = element("textarea", { rows: 8, value: JSON.stringify(example(api, media.schema), null, 2) });
+    body.append(element("label", {}, `Body (${typeName(media.schema)})`, text));
+  }
+  const result = element("pre", { hidden: true });
+  result.setAttribute("aria-live", "polite");
+  const send = element("button", { textContent: "Send request" });
+  send.addEventListener("click", async () => {
+    let url = path;
+    const query = new URLSearchParams();
+    for (const [parameter, input] of inputs) {
+      if (parameter.in === "path") url = url.replace(`{${parameter.name}}`, encodeURIComponent(input.value));
+      else if (input.value) query.set(parameter.name, input.value);
+    }
+    if ([...query].length) url += `?${query}`;
+    const headers = {};
+    const authorization = document.getElementById("authorization").value;
+    if (authorization) headers.authorization = authorization;
+    if (text) headers["content-type"] = "application/json";
+    result.hidden = false;
+    try {
+      const response = await fetch(url, { method: method.toUpperCase(), headers, body: text?.value });
+      let content = await response.text();
+      try { content = JSON.stringify(JSON.parse(content), null, 2); } catch {}
+      result.textContent = `${response.status} ${response.statusText}\n\n${content}`;
+    } catch (error) { result.textContent = String(error); }
+  });
+  body.append(send, result, element("h3", { textContent: "Responses" }));
+  const list = element("ul");
+  for (const [status, response] of Object.entries(details.responses || {})) {
+    const media = Object.values(response.content || {})[0];
+    const schema = media?.schema || media?.itemSchema?.properties?.data?.contentSchema;
+    list.append(element("li", {}, element("code", { textContent: status }), ` ${response.description}${schema ? ` (${typeName(schema)})` : ""}`));
+  }
+  body.append(list);
+  return element("details", {}, element("summary", {},
+    element("span", { className: "method", textContent: method.toUpperCase() }),
+    element("code", { textContent: path }),
+    element("span", { className: "muted", textContent: details.summary || "" })), body);
+};
+fetch("__SCAFRA_OPENAPI_PATH__").then((response) => {
+  if (!response.ok) throw new Error(`The description answered ${response.status}`);
+  return response.json();
+}).then((api) => {
+  document.title = document.getElementById("title").textContent = api.info.title;
+  document.getElementById("version").textContent = `Version ${api.info.version} · OpenAPI ${api.openapi}`;
+  const groups = {};
+  for (const [path, methods] of Object.entries(api.paths))
+    for (const [method, details] of Object.entries(methods))
+      (groups[details.tags?.[0] || "api"] ||= []).push(operation(api, path, method, details));
+  document.getElementById("operations").replaceChildren(...Object.entries(groups).flatMap(([name, items]) =>
+    [element("h2", { textContent: name }), ...items]));
+}).catch((error) => {
+  document.getElementById("operations").textContent = `The API description could not be loaded: ${error.message}`;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,597 @@
+//! The entry points called by `#[scafra::main]`.
+
+use std::{
+    future::Future,
+    process::exit,
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
+
+use scafra_config::{ConfigError, ConfigLoader};
+use scafra_core::{AsyncResourceSet, BoxError, LifecycleHooks};
+use scafra_foundation::{ShutdownPolicy, ShutdownReason};
+
+use crate::program::Program;
+use crate::{
+    __private::{log_cleanup_failure, log_startup_failure, GraphContext},
+    context::MigrationFiles,
+    dev_reload::run_dev_supervisor,
+    StartupError,
+};
+
+/// When everything has to be finished. All parts of a shutdown share it.
+#[derive(Clone)]
+pub(crate) struct Deadline {
+    policy: ShutdownPolicy,
+    end: Arc<OnceLock<Instant>>,
+    /// Ends the process when code that never yields holds it back.
+    owns_process: bool,
+}
+
+impl Deadline {
+    pub(crate) fn new(policy: ShutdownPolicy, owns_process: bool) -> Self {
+        Self {
+            policy,
+            end: Arc::default(),
+            owns_process,
+        }
+    }
+
+    /// Leaves a moment to end the process in an orderly way.
+    fn usable(&self) -> Duration {
+        let grace = self.policy.grace_period();
+        grace.saturating_sub((grace / 10).min(Duration::from_secs(1)))
+    }
+
+    /// Starts the clock. Later calls change nothing.
+    pub(crate) fn begin(&self) {
+        let _ = self.end.get_or_init(|| {
+            if self.owns_process && self.policy.force_after_grace() {
+                let grace = self.policy.grace_period();
+                std::thread::spawn(move || {
+                    std::thread::sleep(grace);
+                    eprintln!("Scafra stopped the process: shutdown took longer than `shutdown.grace_period_seconds`");
+                    exit(1);
+                });
+            }
+            Instant::now() + self.usable()
+        });
+    }
+
+    fn remaining(&self) -> Duration {
+        self.end.get().map_or_else(
+            || self.usable(),
+            |end| end.saturating_duration_since(Instant::now()),
+        )
+    }
+
+    /// What resources may use of the time that is left.
+    pub(crate) fn policy(&self) -> ShutdownPolicy {
+        ShutdownPolicy::new(self.remaining(), self.policy.force_after_grace())
+    }
+
+    /// Requests may use most of the time, but not what is needed to close
+    /// resources afterwards.
+    #[cfg(feature = "web")]
+    pub(crate) fn drain_policy(&self, delay: Duration) -> ShutdownPolicy {
+        let usable = self.usable().saturating_sub(delay);
+        let reserved = (usable / 5).min(Duration::from_secs(5));
+        ShutdownPolicy::new(
+            usable.saturating_sub(reserved),
+            self.policy.force_after_grace(),
+        )
+    }
+
+    /// Runs the last steps, but not longer than allowed.
+    pub(crate) async fn limit<T>(
+        &self,
+        work: impl Future<Output = Result<T, StartupError>>,
+    ) -> Result<T, StartupError> {
+        self.begin();
+        if !self.policy.force_after_grace() {
+            return work.await;
+        }
+        tokio::time::timeout(self.remaining(), work)
+            .await
+            .unwrap_or(Err(StartupError::ShutdownDeadline))
+    }
+}
+
+pub(crate) fn hook_failure(name: &'static str, error: BoxError) -> StartupError {
+    scafra_foundation::error!(hook = name, %error, "a lifecycle function failed");
+    StartupError::Hook { name }
+}
+
+/// Runs the functions in order and stops at the first error.
+pub(crate) async fn run_hooks(
+    hooks: Vec<(&'static str, scafra_core::HookFuture)>,
+) -> Result<(), StartupError> {
+    for (name, hook) in hooks {
+        hook.await.map_err(|error| hook_failure(name, error))?;
+    }
+    Ok(())
+}
+
+/// Runs every function, also when one fails.
+pub(crate) async fn run_shutdown_hooks(
+    hooks: Vec<(&'static str, scafra_core::HookFuture)>,
+) -> Result<(), StartupError> {
+    let mut result = Ok(());
+    for (name, hook) in hooks {
+        if let Err(error) = hook.await {
+            result = Err(hook_failure(name, error));
+        }
+    }
+    result
+}
+
+/// Stops when the process that watches the source files is gone. A killed
+/// supervisor would otherwise leave an application behind that holds the port.
+#[cfg(all(unix, debug_assertions))]
+fn follow_parent() {
+    let parent = std::os::unix::process::parent_id();
+    std::thread::spawn(move || {
+        while std::os::unix::process::parent_id() == parent {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        exit(0);
+    });
+}
+
+/// `cargo run` watches the source files in debug builds.
+fn supervise(manifest_dir: &str) {
+    #[cfg(all(unix, debug_assertions))]
+    if std::env::var_os("SCAFRA_DEV_CHILD").is_some() {
+        follow_parent();
+    }
+    if cfg!(debug_assertions)
+        && std::env::var_os("SCAFRA_DEV_CHILD").is_none()
+        && std::env::var("SCAFRA_DEV_RELOAD").as_deref() != Ok("false")
+        && std::env::args()
+            .skip(1)
+            .all(|argument| argument.starts_with("--"))
+    {
+        exit(match std::env::current_exe() {
+            Ok(executable) => run_dev_supervisor(manifest_dir, executable),
+            Err(error) => {
+                eprintln!("Scafra could not locate the application binary: {error}");
+                1
+            }
+        });
+    }
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Scafra could not create the Tokio runtime: {error}");
+            exit(1);
+        }
+    }
+}
+
+static ARGUMENTS: OnceLock<Vec<String>> = OnceLock::new();
+
+/// The command line without the settings, such as `--server.port=9000`. The
+/// first entry is the name of the program, as argument parsers expect.
+pub fn arguments() -> &'static [String] {
+    ARGUMENTS.get_or_init(|| std::env::args().collect())
+}
+
+/// Adds settings from the command line and keeps the other arguments.
+fn read_arguments(loader: ConfigLoader) -> ConfigLoader {
+    let mut arguments = std::env::args();
+    let program = arguments.next();
+    let (loader, rest) = loader.arguments(arguments);
+    let _ = ARGUMENTS.set(program.into_iter().chain(rest).collect());
+    loader
+}
+
+/// Answers questions from the CLI about the program without starting it.
+fn describe(program: &Program, context: &GraphContext) {
+    if arguments().get(1).map(String::as_str) == Some("scafra:describe") {
+        println!("{}", program.describe(context));
+        exit(0);
+    }
+}
+
+/// `<application> migrate`. The providers of further databases run their
+/// migrations when they are asked for.
+pub(crate) fn asks_for_migrations() -> bool {
+    cfg!(feature = "data")
+        && match arguments().get(1).map(String::as_str) {
+            Some("scafra:migrate") => true,
+            // It may be a word of the tool itself.
+            Some("migrate") => KIND.get() != Some(&Kind::Tool),
+            _ => false,
+        }
+}
+
+static KIND: OnceLock<Kind> = OnceLock::new();
+
+/// Closes the databases after the migrations and ends the process.
+async fn finish_migrations<R: AsyncResourceSet>(resources: R, policy: ShutdownPolicy) {
+    if let Err(error) = resources
+        .shutdown(ShutdownReason::ApplicationRequest, policy)
+        .await
+    {
+        eprintln!("The program did not close cleanly: {error}");
+        exit(1);
+    }
+    println!("So are other databases, and the tables of libraries.");
+    exit(0);
+}
+
+/// `scafra db seed` starts the program with this argument.
+fn asks_for_seeds(context: &GraphContext) -> bool {
+    if arguments().get(1).map(String::as_str) != Some("scafra:seed") {
+        return false;
+    }
+    if is_production(context) && !arguments().iter().any(|argument| argument == "--force") {
+        eprintln!("The profile is for production. Add `--force` to fill its database with data.");
+        exit(1);
+    }
+    true
+}
+
+/// Whether the profile is called something like `prod` or `production-eu`.
+pub(crate) fn is_production(context: &GraphContext) -> bool {
+    context.profile().is_ok_and(|profile| {
+        profile
+            .split(',')
+            .any(|name| name.trim().starts_with("prod"))
+    })
+}
+
+/// `scafra explain startup` starts the program with this argument.
+fn asks_for_times() -> bool {
+    arguments().get(1).map(String::as_str) == Some("scafra:startup")
+}
+
+/// Prints how long each part took, closes the resources and ends the process.
+async fn show_times<R: AsyncResourceSet>(
+    context: &GraphContext,
+    prepared: Duration,
+    constructed: Duration,
+    resources: R,
+    policy: ShutdownPolicy,
+) {
+    let micros = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+    let times = serde_json::json!({"startup": {
+        "configuration": micros(prepared),
+        "components": micros(constructed),
+        "providers": crate::reports::startup(context),
+    }});
+    if let Err(error) = resources
+        .shutdown(ShutdownReason::ApplicationRequest, policy)
+        .await
+    {
+        eprintln!("The program did not close cleanly: {error}");
+        exit(1);
+    }
+    println!("{times}");
+    exit(0);
+}
+
+/// Runs the functions with `#[seed]` and ends the process.
+async fn seed<R: AsyncResourceSet>(hooks: LifecycleHooks, resources: R, policy: ShutdownPolicy) {
+    let count = hooks.seed.len();
+    let result = run_hooks(hooks.seed).await;
+    let closed = resources
+        .shutdown(ShutdownReason::ApplicationRequest, policy)
+        .await;
+    if let Err(error) = &closed {
+        eprintln!("The program did not close cleanly: {error}");
+    }
+    match result {
+        Ok(()) if count == 0 => {
+            eprintln!("There is no data to add. Mark a function with `#[seed]`.");
+            exit(1);
+        }
+        Ok(()) => {
+            println!("The database was filled by {count} function(s).");
+            exit(0);
+        }
+        Err(StartupError::Hook { name }) => eprintln!("`{name}` failed. The log has the reason."),
+        Err(error) => eprintln!("The database was not filled: {error}"),
+    }
+    exit(1);
+}
+
+/// Ends the process when the framework or a component has invalid settings,
+/// after listing every problem.
+fn check_configuration(context: &GraphContext, check: fn(&GraphContext) -> Vec<ConfigError>) {
+    let unknown = context.loader().unknown_keys().unwrap_or_default();
+    let framework = context.config().err().filter(|error| {
+        // The list of unknown keys already has this one, with a suggestion.
+        !matches!(error, ConfigError::InvalidValue { path, .. }
+            if unknown.iter().any(|unknown| unknown.key.starts_with(path.as_str())))
+    });
+    let mut settings = check(context);
+    settings.extend(crate::reload::settings(context).err());
+    #[cfg(feature = "telemetry")]
+    settings.extend(crate::telemetry::settings(context).err());
+    let mut lines = unknown.iter().map(ToString::to_string).collect::<Vec<_>>();
+    if let (true, Ok(config)) = (is_production(context), context.config()) {
+        lines.extend(crate::safety::production_problems(config));
+        #[cfg(feature = "devui")]
+        lines.extend(crate::devui::problem(context));
+    }
+    if lines.is_empty() && framework.is_none() && settings.is_empty() {
+        return;
+    }
+    for error in framework.into_iter().chain(settings) {
+        for line in error.report() {
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    eprintln!("The configuration has {} problem(s):", lines.len());
+    for line in lines {
+        eprintln!("  - {line}");
+    }
+    eprintln!("`scafra explain SCF0501` tells more");
+    exit(1);
+}
+
+/// `<application> migrate`, and what `scafra db` asks the program to do. Each
+/// ends the process.
+#[allow(unused_variables)]
+async fn migrate(context: &GraphContext, files: MigrationFiles) {
+    #[cfg(feature = "data")]
+    crate::commands::run(context, files).await;
+}
+
+/// Runs the application between the start and the end of its log.
+pub(crate) async fn with_log<F>(context: &GraphContext, work: F) -> Result<(), StartupError>
+where
+    F: Future<Output = Result<(), StartupError>>,
+{
+    // It connects when `dx serve` has started this process, and no other time.
+    #[cfg(all(debug_assertions, feature = "hotpatch"))]
+    dioxus_devtools::connect_subsecond();
+    #[cfg(feature = "telemetry")]
+    {
+        let telemetry = crate::telemetry::start(context)?;
+        let _watch = crate::reload::watch(context)?;
+        let result = work.await;
+        if let Some(telemetry) = telemetry {
+            telemetry.stop(crate::telemetry::PATIENCE).await;
+        }
+        result
+    }
+    #[cfg(not(feature = "telemetry"))]
+    {
+        scafra_foundation::init_runtime_logging(&context.config()?.logging);
+        let _watch = crate::reload::watch(context)?;
+        work.await
+    }
+}
+
+fn finish(runtime: tokio::runtime::Runtime, result: Result<(), StartupError>) {
+    // Blocking work that ignores the shutdown must not keep the process.
+    runtime.shutdown_timeout(Duration::from_millis(500));
+    if let Err(error) = result {
+        log_startup_failure(&error);
+        exit(1);
+    }
+}
+
+/// Runs a web application until it is asked to stop.
+#[cfg(feature = "web")]
+pub fn launch<L, B, F, R>(program: &'static Program, prepare: L, boot: B)
+where
+    L: Future<Output = ConfigLoader>,
+    B: FnOnce(GraphContext) -> F,
+    F: Future<Output = Result<crate::__private::Booted<R>, StartupError>>,
+    R: AsyncResourceSet,
+{
+    supervise(program.manifest_dir);
+    let runtime = runtime();
+    let result = runtime.block_on(async {
+        let started = Instant::now();
+        let context = GraphContext::new(read_arguments(prepare.await));
+        context.set_program(program);
+        describe(program, &context);
+        check_configuration(&context, program.check);
+        migrate(&context, program.migrations).await;
+        // It grows with the application, and would be part of all that follows.
+        let application = Box::pin(boot(context.clone()));
+        if asks_for_migrations() {
+            let booted = application.await?;
+            finish_migrations(booted.resources, context.config()?.shutdown.policy()).await;
+            return Ok(());
+        }
+        if asks_for_times() {
+            let config = context.config()?;
+            scafra_foundation::init_tool_logging(&config.logging);
+            let (prepared, constructing) = (started.elapsed(), Instant::now());
+            let resources = application.await?.resources;
+            let (constructed, policy) = (constructing.elapsed(), config.shutdown.policy());
+            show_times(&context, prepared, constructed, resources, policy).await;
+            return Ok(());
+        }
+        if asks_for_seeds(&context) {
+            let config = context.config()?;
+            scafra_foundation::init_runtime_logging(&config.logging);
+            let booted = application.await?;
+            seed(booted.hooks, booted.resources, config.shutdown.policy()).await;
+            return Ok(());
+        }
+        let conditions = context.clone();
+        crate::startup::run_application(&context, true, |_| async move {
+            program.log_conditions(&conditions);
+            let booted = application.await?;
+            Ok(crate::startup::Assembly {
+                router: Some(crate::web::ApplicationRouter::Finalized(booted.router)),
+                hooks: booted.hooks,
+                resources: booted.resources,
+            })
+        })
+        .await
+    });
+    finish(runtime, result);
+}
+
+/// What a program without a web server is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Kind {
+    /// It works in the background.
+    Worker,
+    /// A person runs it and reads what it prints. The log goes to the standard
+    /// error, from the level `warn` unless the configuration says something
+    /// else, and the program is not restarted when a file changes.
+    Tool,
+}
+
+/// Runs a program without a web server. It ends when `work` does, or when the
+/// process is asked to stop. `work` is then dropped at its next `await`.
+pub fn launch_worker<L, B, F, A, R, W, D>(
+    program: &'static Program,
+    kind: Kind,
+    prepare: L,
+    boot: B,
+    work: W,
+) where
+    L: Future<Output = ConfigLoader>,
+    B: FnOnce(GraphContext) -> F,
+    F: Future<Output = Result<(A, LifecycleHooks, R), StartupError>>,
+    R: AsyncResourceSet,
+    W: FnOnce(A) -> D,
+    D: Future<Output = Result<(), BoxError>>,
+{
+    let _ = KIND.set(kind);
+    if kind == Kind::Worker {
+        supervise(program.manifest_dir);
+    }
+    let runtime = runtime();
+    let result = runtime.block_on(async {
+        let started = Instant::now();
+        let context = GraphContext::new(read_arguments(prepare.await));
+        context.set_program(program);
+        describe(program, &context);
+        check_configuration(&context, program.check);
+        migrate(&context, program.migrations).await;
+        if asks_for_times() {
+            let config = context.config()?;
+            scafra_foundation::init_tool_logging(&config.logging);
+            let (prepared, constructing) = (started.elapsed(), Instant::now());
+            let (_, _, resources) = Box::pin(boot(context.clone())).await?;
+            let (constructed, policy) = (constructing.elapsed(), config.shutdown.policy());
+            show_times(&context, prepared, constructed, resources, policy).await;
+            return Ok(());
+        }
+        if kind == Kind::Tool {
+            let mut logging = context.config()?.logging.clone();
+            if context.loader().lookup("logging.level")?.is_none() {
+                logging.level = scafra_foundation::LogLevel::Warn;
+            }
+            scafra_foundation::init_tool_logging(&logging);
+            return run_worker(program, kind, &context, boot, work).await;
+        }
+        let working = run_worker(program, kind, &context, boot, work);
+        with_log(&context, working).await
+    });
+    if kind == Kind::Tool && matches!(result, Err(StartupError::Hook { name: "main" })) {
+        // The person has read the reason.
+        runtime.shutdown_timeout(Duration::from_millis(500));
+        exit(1);
+    }
+    finish(runtime, result);
+}
+
+async fn run_worker<B, F, A, R, W, D>(
+    program: &'static Program,
+    kind: Kind,
+    context: &GraphContext,
+    boot: B,
+    work: W,
+) -> Result<(), StartupError>
+where
+    B: FnOnce(GraphContext) -> F,
+    F: Future<Output = Result<(A, LifecycleHooks, R), StartupError>>,
+    R: AsyncResourceSet,
+    W: FnOnce(A) -> D,
+    D: Future<Output = Result<(), BoxError>>,
+{
+    let config = context.config()?;
+    program.log_conditions(context);
+    let deadline = Deadline::new(config.shutdown.policy(), true);
+    let (arguments, hooks, resources) = Box::pin(boot(context.clone())).await?;
+    if asks_for_migrations() {
+        finish_migrations(resources, config.shutdown.policy()).await;
+        return Ok(());
+    }
+    if asks_for_seeds(context) {
+        seed(hooks, resources, config.shutdown.policy()).await;
+        return Ok(());
+    }
+    let work = async {
+        run_hooks(hooks.start).await?;
+        run_hooks(hooks.ready).await?;
+        work(arguments).await.map_err(|error| match kind {
+            Kind::Worker => hook_failure("main", error),
+            Kind::Tool => {
+                eprintln!("error: {error}");
+                StartupError::Hook { name: "main" }
+            }
+        })
+    };
+    let (result, reason) = tokio::select! {
+        result = work => {
+            let reason = match result {
+                Ok(()) => ShutdownReason::ApplicationRequest,
+                Err(_) => ShutdownReason::RuntimeFailure,
+            };
+            (result, reason)
+        }
+        () = stop_requested() => (Ok(()), ShutdownReason::Signal),
+    };
+    resources.request_shutdown(reason);
+    let cleanup = deadline
+        .limit(async {
+            let hooks = run_shutdown_hooks(hooks.shutdown).await;
+            resources.shutdown(reason, deadline.policy()).await?;
+            hooks
+        })
+        .await;
+    match (result, cleanup) {
+        (Ok(()), cleanup) => cleanup,
+        (Err(error), cleanup) => {
+            if let Err(cleanup) = cleanup {
+                log_cleanup_failure(&cleanup);
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Ctrl-C, or SIGTERM from a container platform.
+async fn stop_requested() {
+    let interrupt = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
+}

@@ -1,0 +1,23 @@
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+check:
+  image: rust:1
+__DATABASE__  variables:
+    CARGO_HOME: $CI_PROJECT_DIR/.cargo-home
+    CARGO_INCREMENTAL: "0"
+    CARGO_PROFILE_DEV_DEBUG: line-tables-only
+__VARIABLES__  cache:
+    key:
+      files: [Cargo.toml]
+    paths:
+      - .cargo-home/registry
+      - target
+  before_script:
+    - rustup component add rustfmt clippy
+  script:
+    - cargo fmt --all -- --check
+    - cargo clippy --workspace --all-targets -- -D warnings
+    - cargo test --workspace

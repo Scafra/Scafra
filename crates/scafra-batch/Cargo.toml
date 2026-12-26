@@ -1,0 +1,28 @@
+[package]
+name = "scafra-batch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Large runs that go on where they stopped, for Scafra applications"
+
+[features]
+default = ["csv"]
+# Files with a value for each column.
+csv = ["dep:csv"]
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["csv", "scafra/sqlite"]
+
+[dependencies]
+csv = { version = "1.4", optional = true }
+scafra = { workspace = true, features = ["data"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

@@ -1,0 +1,21 @@
+data:
+  url: "sqlite::memory:"
+  migrate: true
+security:
+  enabled: true
+  session:
+    enabled: true
+  api_keys:
+    enabled: true
+    prefix: shop
+storage:
+  link_secret: only-for-tests-only-for-tests-1234
+  disks:
+    invoices: { url: "memory:" }
+grpc:
+  clients:
+    neighbour: { url: "http://127.0.0.1:1", forward_token: true }
+languages:
+  cookie: language
+mail:
+  from: Shop <shop@example.com>

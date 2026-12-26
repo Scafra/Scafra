@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block main %}
+<h1>Sign in</h1>
+{% include "message.html" %}
+<form method="post" action="/login" class="card">
+{{ form.error_text("") }}
+<input type="hidden" {{ form.field("next") }}>
+<label for="email">Mail address</label>
+<input id="email" type="email" autocomplete="username" required {{ form.field("email") }}>
+{{ form.error_text("email") }}
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Sign in</button>
+</form>
+<p><a href="/password/forgot">I have forgotten my password</a></p>
+<p>Are you new here? <a href="/register">Register</a></p>
+{% endblock %}

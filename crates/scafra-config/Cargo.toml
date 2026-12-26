@@ -15,6 +15,16 @@ jwks = ["jwt", "scafra-security/jwks"]
 actuator = ["dep:scafra-actuator"]
 scheduler = ["dep:scafra-scheduler"]
 bootui = []
+openapi = []
+data = []
+# Describes the configuration for editors.
+schema = [
+    "dep:schemars",
+    "scafra-foundation/schema",
+    "scafra-actuator?/schema",
+    "scafra-scheduler?/schema",
+    "scafra-security?/schema",
+]
 standard = ["security", "jwt", "jwks", "actuator", "scheduler"]
 
 [dependencies]
@@ -22,10 +32,17 @@ scafra-foundation.workspace = true
 scafra-actuator = { workspace = true, optional = true }
 scafra-scheduler = { workspace = true, optional = true }
 scafra-security = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
 serde.workspace = true
+serde_json.workspace = true
 serde_yaml.workspace = true
+serde_path_to_error.workspace = true
 thiserror.workspace = true
 inventory.workspace = true
+toml.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

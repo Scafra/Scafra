@@ -1,23 +1,26 @@
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::quote;
+use scafra_build::{ComponentOptions, ComponentScope};
 use syn::{Data, DeriveInput, Error, FnArg, ItemFn, Result, ReturnType, Type};
 
 pub(crate) fn expand_bean(
     attr: TokenStream,
     item: TokenStream,
 ) -> Result<proc_macro2::TokenStream> {
-    if !attr.is_empty() {
-        return Err(Error::new(
-            Span::call_site(),
-            "the bean attribute takes no arguments",
-        ));
-    }
-    let input = syn::parse::<ItemFn>(item)?;
-    if !input.sig.generics.params.is_empty() {
+    let options = ComponentOptions::parse(attr.into())?;
+    let mut input = syn::parse::<ItemFn>(item)?;
+    let qualifiers = crate::parse::take_argument_qualifiers(&mut input.sig)?;
+    if input
+        .sig
+        .generics
+        .params
+        .iter()
+        .any(|parameter| !matches!(parameter, syn::GenericParam::Type(_)))
+    {
         return Err(Error::new_spanned(
-            &input.sig,
-            "bean providers currently require non-generic functions",
+            &input.sig.generics,
+            "a provider can only be generic over types",
         ));
     }
     for argument in &input.sig.inputs {
@@ -32,8 +35,8 @@ pub(crate) fn expand_bean(
         ReturnType::Type(_, ty) => ty,
         ReturnType::Default => {
             return Err(Error::new_spanned(
-                &input.sig.output,
-                "bean providers must declare a concrete return type",
+                &input.sig,
+                "say what the function provides, for example `-> Client`",
             ))
         }
     };
@@ -44,9 +47,24 @@ pub(crate) fn expand_bean(
             "bean providers must return an owned concrete type",
         ));
     }
+    for parameter in input.sig.generics.type_params() {
+        if !mentions(quote!(#bean_output), &parameter.ident) {
+            return Err(Error::new_spanned(
+                parameter,
+                "the returned type must mention this type, otherwise the graph cannot choose it",
+            ));
+        }
+    }
     let function = &input.sig.ident;
+    let scope = if options.scope == ComponentScope::Request {
+        crate::scope::request_scoped_function(&input, bean_output)?
+    } else {
+        quote!()
+    };
     Ok(quote! {
         #input
+        #qualifiers
+        #scope
 
         ::scafra::core::__private::inventory::submit! {
             ::scafra::core::ComponentRegistration {
@@ -64,8 +82,9 @@ fn bean_output_type(return_type: &Type) -> Result<&Type> {
                 if let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments {
                     let mut types = arguments.args.iter();
                     if let Some(syn::GenericArgument::Type(output)) = types.next() {
-                        if matches!(types.next(), Some(syn::GenericArgument::Type(_)))
-                            && arguments.args.len() == 2
+                        // `Result<T>` is an alias, such as `scafra::Result`.
+                        if matches!(types.next(), None | Some(syn::GenericArgument::Type(_)))
+                            && arguments.args.len() <= 2
                         {
                             return Ok(output);
                         }
@@ -94,7 +113,7 @@ pub(crate) fn expand_post_processor(
         _ => {
             return Err(Error::new_spanned(
                 &input,
-                "post_processor can only be applied to a struct",
+                "`#[post_processor]` belongs on a struct",
             ))
         }
     };
@@ -120,5 +139,13 @@ pub(crate) fn expand_post_processor(
                 create: || Box::new(#ident::default()),
             }
         }
+    })
+}
+
+fn mentions(tokens: proc_macro2::TokenStream, name: &syn::Ident) -> bool {
+    tokens.into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => ident == *name,
+        proc_macro2::TokenTree::Group(group) => mentions(group.stream(), name),
+        _ => false,
     })
 }

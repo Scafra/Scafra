@@ -1,4 +1,5 @@
 error: config(required) does not take a value; use `#[config(required)]`
+         help: `scafra explain SCF0220` tells more
  --> tests/ui/config_required_value.rs:5:14
   |
 5 |     #[config(required = true)]

@@ -1,0 +1,6 @@
+error: `min` is more than `max`, so no value is valid
+         help: `scafra explain SCF0221` tells more
+ --> tests/mistakes/validate_a_range_the_wrong_way.rs:5:28
+  |
+5 |     #[validate(range(min = 5, max = 1))]
+  |                            ^

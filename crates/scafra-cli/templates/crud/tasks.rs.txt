@@ -1,0 +1,107 @@
+use scafra::prelude::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Entity, Schema)]
+#[entity(table = "tasks")]
+pub struct Task {
+    #[id]
+    pub id: i64,
+    pub title: String,
+    pub done: bool,
+}
+
+/// `Crud` gives insert, find, get, update, delete, list and count.
+#[repository]
+pub trait Tasks: Crud<Task, i64> {
+    #[query("update tasks set done = true where not done")]
+    async fn finish_all(&self) -> Result<u64, DataError>;
+}
+
+/// What a client sends to add or change a task.
+#[derive(Debug, Serialize, Deserialize, Validate, Schema)]
+pub struct TaskInput {
+    #[validate(length(min = 1, max = 200))]
+    pub title: String,
+    #[serde(default)]
+    pub done: bool,
+}
+
+#[service]
+pub struct TaskService {
+    tasks: Arc<dyn Tasks>,
+}
+
+impl TaskService {
+    /// Both changes are saved, or none of them.
+    #[transactional]
+    pub async fn start_over(&self, title: &str) -> Result<Task, DataError> {
+        self.tasks.finish_all().await?;
+        self.tasks
+            .insert(Task {
+                id: 0,
+                title: title.to_owned(),
+                done: false,
+            })
+            .await
+    }
+}
+
+/// Lists tasks, one page at a time.
+#[get("/tasks")]
+async fn list(tasks: Arc<dyn Tasks>, Query(page): Query<Page>) -> Result<Json<Slice<Task>>> {
+    Ok(Json(tasks.list(page).await?))
+}
+
+/// Finds one task.
+#[get("/tasks/{id}")]
+async fn find(tasks: Arc<dyn Tasks>, Path(id): Path<i64>) -> Result<Json<Task>> {
+    Ok(Json(tasks.get(&id).await?))
+}
+
+/// Adds a task.
+#[post("/tasks")]
+async fn add(tasks: Arc<dyn Tasks>, Valid(input): Valid<Json<TaskInput>>) -> Result<Created<Task>> {
+    let task = tasks
+        .insert(Task {
+            id: 0,
+            title: input.title,
+            done: input.done,
+        })
+        .await?;
+    let location = format!("/tasks/{}", task.id);
+    Ok(Created::new(task).at(location))
+}
+
+/// Changes a task.
+#[put("/tasks/{id}")]
+async fn change(
+    tasks: Arc<dyn Tasks>,
+    Path(id): Path<i64>,
+    Valid(input): Valid<Json<TaskInput>>,
+) -> Result<Json<Task>> {
+    let task = Task {
+        id,
+        title: input.title,
+        done: input.done,
+    };
+    Ok(Json(tasks.update(&task).await?))
+}
+
+/// Removes a task.
+#[delete("/tasks/{id}")]
+async fn remove(tasks: Arc<dyn Tasks>, Path(id): Path<i64>) -> Result<NoContent> {
+    if tasks.delete(&id).await? {
+        Ok(NoContent)
+    } else {
+        Err(DataError::NotFound.into())
+    }
+}
+
+/// Finishes every task and adds a new one.
+#[post("/tasks/start-over")]
+async fn start_over(
+    service: Arc<TaskService>,
+    Valid(input): Valid<Json<TaskInput>>,
+) -> Result<Json<Task>> {
+    Ok(Json(service.start_over(&input.title).await?))
+}

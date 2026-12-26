@@ -1,7 +1,9 @@
 use std::{
     env,
     fmt::{self, Display, Formatter},
+    io::IsTerminal,
     str::FromStr,
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 use crate::backtrace::set_backtrace_enabled;
@@ -10,10 +12,14 @@ use tracing::{Event, Subscriber};
 use tracing_subscriber::{
     fmt::{
         format::{FormatEvent, FormatFields, Writer},
+        writer::BoxMakeWriter,
         FmtContext,
     },
+    layer::SubscriberExt,
     registry::LookupSpan,
-    EnvFilter,
+    reload,
+    util::SubscriberInitExt,
+    EnvFilter, Layer, Registry,
 };
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -61,14 +67,21 @@ where
 
 /// Logging levels understood by Scafra configuration.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum LogLevel {
+    /// Nothing.
     Off,
+    /// What needs somebody.
     Error,
+    /// What can become a problem.
     Warn,
+    /// What the application does.
     #[default]
     Info,
+    /// What helps to find a mistake.
     Debug,
+    /// Everything.
     Trace,
 }
 
@@ -129,10 +142,14 @@ impl<'de> Deserialize<'de> for LogLevel {
 
 /// Controls when internal error events include a captured Rust backtrace.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum BacktraceMode {
+    /// Never.
     #[default]
     Off,
+    /// With each error.
     Errors,
 }
 
@@ -161,11 +178,42 @@ impl<'de> Deserialize<'de> for BacktraceMode {
 
 /// The logging portion of the application configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct LoggingConfig {
+    /// How much is logged.
     #[serde(default)]
     pub level: LogLevel,
+    /// When a stack trace is logged.
     #[serde(default)]
     pub backtrace: BacktraceMode,
+    /// How log lines are written.
+    #[serde(default)]
+    pub format: LogFormat,
+}
+
+/// The shape of a log line.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum LogFormat {
+    /// Readable text in a debug build and JSON in a release build.
+    #[default]
+    Auto,
+    /// For people.
+    Text,
+    /// One JSON object for each line.
+    Json,
+}
+
+impl LogFormat {
+    fn is_json(self) -> bool {
+        match self {
+            Self::Auto => !cfg!(debug_assertions),
+            Self::Text => false,
+            Self::Json => true,
+        }
+    }
 }
 
 impl LoggingConfig {
@@ -181,10 +229,13 @@ impl LoggingConfig {
 
 /// Errors raised while decoding the shared logging configuration.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LoggingConfigError {
+    /// The level is not one of those that exist.
     #[error("invalid logging level; expected off, error, warn, info, debug, or trace")]
     InvalidLevel,
 
+    /// The value for stack traces is not one of those that exist.
     #[error("invalid logging backtrace mode; expected off or errors")]
     InvalidBacktrace,
 }
@@ -205,14 +256,150 @@ pub fn init_runtime_logging_with_directive(
     config: &LoggingConfig,
     override_directive: Option<&str>,
 ) {
+    init_logging(
+        config,
+        override_directive,
+        BoxMakeWriter::new(std::io::stdout),
+        None,
+    );
+}
+
+/// Sees every event and span, whatever the level of the log is, and must have
+/// a filter of its own.
+pub type LogLayer = Box<dyn Layer<Registry> + Send + Sync>;
+
+/// Like [`init_runtime_logging`], with a layer that sends telemetry.
+pub fn init_runtime_logging_with_layer(config: &LoggingConfig, layer: Option<LogLayer>) {
+    init_logging(config, None, BoxMakeWriter::new(std::io::stdout), layer);
+}
+
+/// For command line tools, whose answer goes to the standard output.
+pub fn init_tool_logging(config: &LoggingConfig) {
+    init_logging(config, None, BoxMakeWriter::new(std::io::stderr), None);
+}
+
+/// Changes the filter of the log while the application runs.
+struct Filter {
+    change: Box<dyn Fn(EnvFilter) -> bool + Send + Sync>,
+    text: Mutex<String>,
+}
+
+static FILTER: OnceLock<Filter> = OnceLock::new();
+
+/// What the log shows now, such as `info,shop::orders=debug`. `None` when the
+/// application did not start its log with Scafra.
+pub fn log_filter() -> Option<String> {
+    FILTER.get().map(|filter| {
+        filter
+            .text
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    })
+}
+
+/// Changes what the log shows, until the application stops. The text has the
+/// form of `RUST_LOG`.
+pub fn set_log_filter(text: &str) -> Result<(), LogFilterError> {
+    let text = text.trim();
+    let new = EnvFilter::builder()
+        .parse(text)
+        .map_err(|_| LogFilterError::Invalid)?;
+    if text.is_empty() {
+        return Err(LogFilterError::Invalid);
+    }
+    let filter = FILTER.get().ok_or(LogFilterError::NoLog)?;
+    let mut current = filter.text.lock().unwrap_or_else(PoisonError::into_inner);
+    if !(filter.change)(new) {
+        return Err(LogFilterError::NoLog);
+    }
+    text.clone_into(&mut current);
+    Ok(())
+}
+
+/// Applies a new `logging.level` while the application runs. `RUST_LOG` still
+/// wins, so with it nothing changes and the answer is `false`.
+pub fn change_log_level(level: LogLevel) -> Result<bool, LogFilterError> {
+    if env::var_os("RUST_LOG").is_some_and(|value| !value.is_empty()) {
+        return Ok(false);
+    }
+    set_log_filter(level.directive()).map(|()| true)
+}
+
+/// Why the filter of the log was not changed.
+#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LogFilterError {
+    /// The filter cannot be read.
+    #[error("write a level such as `debug`, or a level for each module such as `info,shop::orders=debug`")]
+    Invalid,
+
+    /// The log was not started by Scafra, so it cannot be changed.
+    #[error("the application did not start its log with Scafra")]
+    NoLog,
+}
+
+fn init_logging(
+    config: &LoggingConfig,
+    override_directive: Option<&str>,
+    writer: BoxMakeWriter,
+    layer: Option<LogLayer>,
+) {
     set_backtrace_enabled(matches!(config.backtrace, BacktraceMode::Errors));
     let rust_log = env::var("RUST_LOG").ok();
     let directive = runtime_directive(config, rust_log.as_deref(), override_directive);
     let filter = EnvFilter::new(&directive);
-    let _ = tracing_subscriber::fmt()
-        .event_format(ScafraEventFormatter)
-        .with_env_filter(filter)
-        .try_init();
+    let change = match layer {
+        // The filter of the log decides for everything, so what it leaves out
+        // costs nothing.
+        None => {
+            let (filter, handle) = reload::Layer::new(filter);
+            tracing_subscriber::registry()
+                .with(filter)
+                .with(lines(config, writer))
+                .try_init()
+                .map(|()| changer(handle))
+        }
+        Some(layer) => {
+            let (filter, handle) = reload::Layer::new(filter);
+            tracing_subscriber::registry()
+                .with(layer)
+                .with(lines(config, writer).with_filter(filter))
+                .try_init()
+                .map(|()| changer(handle))
+        }
+    };
+    if let Ok(change) = change {
+        let _ = FILTER.set(Filter {
+            change,
+            text: Mutex::new(directive),
+        });
+    }
+}
+
+fn changer<S: 'static>(
+    handle: reload::Handle<EnvFilter, S>,
+) -> Box<dyn Fn(EnvFilter) -> bool + Send + Sync> {
+    Box::new(move |filter| handle.reload(filter).is_ok())
+}
+
+fn lines<S>(config: &LoggingConfig, writer: BoxMakeWriter) -> Box<dyn Layer<S> + Send + Sync>
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+{
+    let color = std::io::stdout().is_terminal()
+        && env::var_os("NO_COLOR").is_none_or(|value| value.is_empty());
+    let lines = tracing_subscriber::fmt::layer()
+        .with_writer(writer)
+        .with_ansi(color);
+    if config.format.is_json() {
+        let lines = lines
+            .fmt_fields(crate::json_log::JsonFields)
+            .event_format(crate::json_log::JsonLines);
+        Box::new(crate::json_log::Requests::new().and_then(lines))
+    } else {
+        Box::new(lines.event_format(ScafraEventFormatter))
+    }
 }
 
 fn runtime_directive(
@@ -263,7 +450,7 @@ mod tests {
         let invalid_rust_log = "scafra-secret[invalid";
         let config = LoggingConfig {
             level: LogLevel::Warn,
-            backtrace: BacktraceMode::Off,
+            ..LoggingConfig::default()
         };
 
         let directive = runtime_directive(&config, Some(invalid_rust_log), None);
@@ -277,13 +464,25 @@ mod tests {
         let invalid_directive = "compat-secret[invalid";
         let config = LoggingConfig {
             level: LogLevel::Debug,
-            backtrace: BacktraceMode::Off,
+            ..LoggingConfig::default()
         };
 
         let directive = runtime_directive(&config, None, Some(invalid_directive));
 
         assert_eq!(directive, "debug");
         assert!(!directive.contains(invalid_directive));
+    }
+
+    #[test]
+    fn the_filter_can_be_changed_while_the_application_runs() {
+        init_runtime_logging_with_directive(&LoggingConfig::default(), Some("warn"));
+        assert_eq!(log_filter().as_deref(), Some("warn"));
+        assert!(!tracing::enabled!(target: "shop::orders", tracing::Level::DEBUG));
+        set_log_filter("info,shop::orders=debug").unwrap();
+        assert!(tracing::enabled!(target: "shop::orders", tracing::Level::DEBUG));
+        assert!(!tracing::enabled!(target: "shop::stock", tracing::Level::DEBUG));
+        assert_eq!(set_log_filter("shop=loud"), Err(LogFilterError::Invalid));
+        assert_eq!(log_filter().as_deref(), Some("info,shop::orders=debug"));
     }
 
     #[test]

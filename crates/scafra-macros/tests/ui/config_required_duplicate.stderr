@@ -1,4 +1,5 @@
 error: duplicate field config option `required`
+         help: `scafra explain SCF0220` tells more
  --> tests/ui/config_required_duplicate.rs:5:24
   |
 5 |     #[config(required, required)]

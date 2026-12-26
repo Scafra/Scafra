@@ -61,10 +61,14 @@
 //! `routing` composes routes and reports reserved paths. These modules remain
 //! private; public items are re-exported from the crate root.
 
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 mod config;
 mod handlers;
 mod health;
 mod registry;
+mod reports;
 mod routing;
 mod security;
 
@@ -72,7 +76,10 @@ pub use config::{ActuatorConfig, ActuatorSecurity, EndpointSelection, HealthConf
 pub use health::HealthCheckFuture;
 pub use registry::HealthCheckRegistration;
 pub use registry::{HealthRegistry, HealthRegistryError};
-pub use routing::{reserved_routes, router, router_with_health_registry, try_router};
+pub use routing::{
+    reserved_routes, router, router_with_health_registry, router_with_runtime, try_router, HasRole,
+    Trust,
+};
 
 pub use inventory;
 

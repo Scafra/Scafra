@@ -1,0 +1,38 @@
+# Scafra
+
+> A framework for web applications and services in Rust. Components, routes, SQL
+> and settings are checked when the program is built. It needs Rust 1.94 and is
+> built on Axum, Tokio and SQLx.
+
+An application is made with `scafra new shop --kind crud`, and changed with
+`scafra add` and `scafra generate`. `use scafra::prelude::*;` has the common names.
+Every error with a code such as SCF0101 is explained by `scafra explain SCF0101`.
+
+## Begin
+
+- [Getting started](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/getting-started.md): the first application
+- [Guide](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/guide.md): every feature with a short example; read this first
+- [An application with tests](https://github.com/Scafra/Scafra/tree/main/examples/orders)
+
+## Look up
+
+- [Settings](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/configuration-reference.md): every key and its default
+- [What can be added](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/catalogue.md): `scafra add <part>`
+- [Error codes](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/error-codes.md): each with its cause and its fix
+- [Security](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/security.md): logins, tokens, roles
+- [Errors in answers](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/http-errors.md)
+
+## Move
+
+- [From Spring Boot](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/guides/from-spring.md)
+- [From ASP.NET Core](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/guides/from-aspnet-core.md)
+- [From Laravel](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/guides/from-laravel.md)
+- [From Symfony](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/guides/from-symfony.md)
+- [From Scafra 0.1](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/upgrading.md)
+
+## Optional
+
+- [Threat model](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/threat-model.md)
+- [Our own security review](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/security-review.md)
+- [Performance](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/performance.md)
+- [Crates and features](https://raw.githubusercontent.com/Scafra/Scafra/main/docs/modules.md)

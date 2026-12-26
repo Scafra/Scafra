@@ -1,0 +1,9 @@
+server:
+  port: 8080
+security:
+  enabled: true
+  jwt:
+    enabled: true
+data:
+  max_connections: 16
+  migrate: true

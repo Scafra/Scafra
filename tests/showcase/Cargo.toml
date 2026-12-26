@@ -1,0 +1,16 @@
+[package]
+name = "showcase"
+version = "3.1.4"
+edition.workspace = true
+publish = false
+description = "One application that uses every way to write a component"
+
+[dependencies]
+greeting-kit = { path = "../greeting-kit" }
+scafra = { path = "../../crates/scafra", features = ["openapi", "jwks", "actuator"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tower-http = { version = "0.6", features = ["set-header"] }
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }

@@ -12,8 +12,47 @@ name = "scafra"
 
 [features]
 default = []
-web = ["dep:scafra-web", "dep:tokio", "dep:axum"]
+# Applications without a web server. Included in `web`.
+worker = ["dep:tokio", "dep:scafra-dev", "scafra-foundation/clock"]
+# `#[scheduled]`. `lock` needs a database, or a provider of `JobLock`.
+jobs = ["worker", "dep:scafra-jobs", "scafra-macros/jobs"]
+# Sends logs, metrics and traces to an OpenTelemetry collector.
+telemetry = ["worker", "dep:scafra-telemetry"]
+# Pages at `/_scafra` that show what the application does, in debug builds only.
+devui = ["web", "dep:scafra-devui", "dep:tower"]
+web = ["worker", "dep:scafra-web", "dep:axum", "scafra-data?/web"]
+# `server.tls`: HTTPS without a proxy.
+tls = ["web", "scafra-web/tls"]
+# An experiment: `server.tls.http3`, on the same port over UDP.
+http3 = ["tls", "scafra-web/http3"]
+# An experiment, for development only: the bodies of routes change while the
+# application runs. See `scafra dev --hot`.
+hotpatch = ["web", "dep:dioxus-devtools", "scafra-macros/hotpatch"]
+# Compresses answers with Brotli too, which is smaller than gzip.
+brotli = ["web", "scafra-web/brotli"]
+openapi = ["web", "dep:scafra-openapi", "scafra-config/openapi", "scafra-web/openapi", "scafra-data?/openapi"]
+# Databases. `Db` and `#[repository]` use the first one of these that is
+# selected; name the other one, as in `#[repository(sqlite)]`, to use both.
+postgres = ["data", "scafra-data/postgres"]
+mysql = ["data", "scafra-data/mysql"]
+sqlite = ["data", "scafra-data/sqlite"]
+# Included in each database.
+data = ["worker", "dep:scafra-data", "scafra-jobs?/data", "scafra-config/data", "scafra-macros/sql"]
+# Types for columns: `scafra::data::sqlx::types::{Uuid, chrono}`.
+uuid = ["scafra-data?/uuid", "scafra-openapi?/uuid"]
+chrono = ["scafra-data?/chrono", "scafra-openapi?/chrono"]
+decimal = ["scafra-data?/decimal", "scafra-openapi?/decimal"]
+# `#[scafra::test]`. Add it under `[dev-dependencies]` only.
+test = ["security", "scafra-web/test", "dep:futures-util", "dep:tokio-tungstenite", "dep:tower", "dep:hyper", "dep:hyper-util"]
+# Takes memory from mimalloc and not from the system, which is faster with many
+# requests at the same time. Leave it out when the program has its own
+# `#[global_allocator]`.
+mimalloc = ["dep:mimalloc"]
+# Everything a typical API needs, in versions that are tested together.
+starter-api = ["openapi", "postgres", "jwks", "actuator", "devui"]
 security = ["web", "dep:scafra-security", "scafra-config/security", "scafra-web/security"]
+# Local users: `Passwords` with Argon2id, and codes from a phone.
+accounts = ["security", "scafra-web/passwords", "scafra-security/passwords", "scafra-security/totp"]
 jwt = ["security", "scafra-security/jwt", "scafra-config/jwt", "scafra-web/jwt"]
 jwks = ["jwt", "scafra-security/jwks", "scafra-config/jwks", "scafra-web/jwks"]
 actuator = ["web", "dep:scafra-actuator", "scafra-config/actuator", "scafra-web/actuator"]
@@ -22,17 +61,33 @@ bootui = ["security", "dep:scafra-bootui", "scafra-config/bootui"]
 standard = ["web", "security", "jwt", "jwks", "actuator", "scheduler"]
 
 [dependencies]
+mimalloc = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
+dioxus-devtools = { version = "0.7.9", default-features = false, optional = true }
 scafra-config = { workspace = true, default-features = false }
 scafra-core.workspace = true
 scafra-foundation.workspace = true
 scafra-macros.workspace = true
 scafra-actuator = { workspace = true, optional = true }
+scafra-jobs = { workspace = true, optional = true }
 scafra-scheduler = { workspace = true, optional = true }
 scafra-security = { workspace = true, optional = true }
 scafra-web = { workspace = true, optional = true, default-features = false }
 scafra-bootui = { workspace = true, optional = true }
+scafra-data = { workspace = true, optional = true }
+scafra-telemetry = { workspace = true, optional = true }
+scafra-devui = { workspace = true, optional = true }
+scafra-dev = { workspace = true, optional = true }
+scafra-openapi = { workspace = true, optional = true }
+hyper = { version = "1", features = ["client", "http1"], optional = true }
+hyper-util = { workspace = true, optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["sink"], optional = true }
 inventory.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"], optional = true }
+tower = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing.workspace = true
 thiserror.workspace = true
@@ -40,11 +95,13 @@ thiserror.workspace = true
 [dev-dependencies]
 jsonwebtoken.workspace = true
 scafra-bootui.workspace = true
+scafra-jobs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tower.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+trybuild = "1"
 
 [[test]]
 name = "actuator_startup"
@@ -97,3 +154,22 @@ required-features = ["standard"]
 [[test]]
 name = "vertical_slice"
 required-features = ["standard"]
+
+[[test]]
+name = "databases"
+required-features = ["postgres", "mysql", "sqlite", "chrono", "jobs"]
+
+[[test]]
+name = "tenants"
+required-features = ["postgres", "mysql", "sqlite", "chrono", "jobs"]
+
+[[test]]
+name = "configuration_sources"
+required-features = ["standard"]
+
+[[test]]
+name = "mistakes"
+required-features = ["sqlite", "jobs", "standard"]
+
+[package.metadata.docs.rs]
+all-features = true

@@ -1,0 +1,23 @@
+micronaut:
+  application:
+    name: bench
+  server:
+    host: 127.0.0.1
+    port: 8080
+  security:
+    token:
+      roles-name: roles
+      jwt:
+        signatures:
+          secret:
+            validation:
+              secret: ${JWT_SECRET}
+              jws-algorithm: HS256
+datasources:
+  default:
+    url: ${JDBC_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+    dialect: POSTGRES
+    maximum-pool-size: 16
+    minimum-idle: 16

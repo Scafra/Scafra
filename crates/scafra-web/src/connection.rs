@@ -1,12 +1,13 @@
 //! Managed Hyper connections, bounded admission and transport inactivity.
 use crate::{ServerError, ServerOutcome, WebError};
-use axum::{extract::ConnectInfo, Extension, Router};
+use axum::{extract::ConnectInfo, http::Request, Router};
+use hyper::body::Incoming;
 use hyper_util::{
     rt::{TokioIo, TokioTimer},
     server::conn::auto::Builder,
     service::TowerToHyperService,
 };
-use scafra_foundation::{ShutdownPolicy, ShutdownReason};
+use scafra_foundation::{PeerCertificate, ShutdownPolicy, ShutdownReason};
 use std::{
     future::Future,
     io,
@@ -25,7 +26,6 @@ use tokio::{
     task::JoinSet,
     time::Instant,
 };
-use tower::Layer;
 
 /// Connection controls owned by the managed server, not router middleware.
 #[derive(Debug, Clone)]
@@ -34,12 +34,19 @@ pub struct ConnectionOptions {
     pub header_read_timeout: Duration,
     /// Maximum interval without successful transport read/write progress.
     pub idle_timeout: Duration,
+    /// How many clients can be connected.
     pub max_connections: usize,
     /// HTTP/1 parser buffer ceiling; HTTP/2 maximum decoded header list bytes.
     pub max_header_bytes: usize,
+    /// Whether a connection is used for several requests.
     pub http1_keep_alive: bool,
+    /// How many headers a request can have.
     pub http1_max_headers: usize,
+    /// How many requests can run in one connection.
     pub http2_max_concurrent_streams: u32,
+    /// Answers with HTTPS only.
+    #[cfg(feature = "tls")]
+    pub tls: Option<crate::tls::Tls>,
 }
 impl Default for ConnectionOptions {
     fn default() -> Self {
@@ -51,10 +58,13 @@ impl Default for ConnectionOptions {
             http1_keep_alive: true,
             http1_max_headers: 100,
             http2_max_concurrent_streams: 200,
+            #[cfg(feature = "tls")]
+            tls: None,
         }
     }
 }
 impl ConnectionOptions {
+    /// Whether the numbers can be used.
     pub fn validate(&self) -> Result<(), WebError> {
         if self.header_read_timeout.is_zero()
             || self.header_read_timeout > Duration::from_secs(3600)
@@ -93,8 +103,57 @@ impl Activity {
         }
     }
 }
-struct IdleIo {
+/// A connection, with or without encryption.
+trait Transport: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Transport for T {}
+
+/// `None` when the client does not speak TLS, has no certificate that it needs,
+/// or is too slow.
+#[allow(unused_variables)]
+async fn secured(
     stream: TcpStream,
+    options: &ConnectionOptions,
+) -> Option<(Box<dyn Transport>, Option<PeerCertificate>)> {
+    #[cfg(feature = "tls")]
+    if let Some(tls) = &options.tls {
+        let accepted = tls.acceptor().accept(stream);
+        let accepted = tokio::time::timeout(options.header_read_timeout, accepted).await;
+        let stream = accepted.ok()?.ok()?;
+        let certificate = crate::tls::certificate_of(stream.get_ref().1);
+        return Some((Box::new(stream), certificate));
+    }
+    Some((Box::new(stream), None))
+}
+
+/// Gives each request of a connection what is known about the client.
+#[derive(Clone)]
+struct Connected {
+    router: Router,
+    address: std::net::SocketAddr,
+    certificate: Option<PeerCertificate>,
+}
+
+impl tower::Service<Request<Incoming>> for Connected {
+    type Response = <Router as tower::Service<Request<Incoming>>>::Response;
+    type Error = <Router as tower::Service<Request<Incoming>>>::Error;
+    type Future = <Router as tower::Service<Request<Incoming>>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        tower::Service::<Request<Incoming>>::poll_ready(&mut self.router, cx)
+    }
+
+    fn call(&mut self, mut request: Request<Incoming>) -> Self::Future {
+        let extensions = request.extensions_mut();
+        extensions.insert(ConnectInfo(self.address));
+        if let Some(certificate) = &self.certificate {
+            extensions.insert(certificate.clone());
+        }
+        self.router.call(request)
+    }
+}
+
+struct IdleIo {
+    stream: Box<dyn Transport>,
     activity: Arc<Activity>,
     // Hyper transfers IO on upgrade; retain admission ownership until the
     // upgraded socket is actually released by the application.
@@ -136,7 +195,7 @@ impl AsyncWrite for IdleIo {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ConnectionCommand {
+pub(crate) enum ConnectionCommand {
     Running,
     Drain,
     Force,
@@ -202,6 +261,24 @@ impl Drop for ConnectionTasks {
     }
 }
 
+/// Tells clients that they can use HTTP/3 the next time.
+#[cfg(feature = "http3")]
+fn advertised(router: Router, place: Option<axum::http::HeaderValue>) -> Router {
+    router.layer(axum::middleware::map_response(
+        move |mut response: axum::response::Response| {
+            let place = place.clone();
+            async move {
+                if let Some(place) = place {
+                    response
+                        .headers_mut()
+                        .insert(axum::http::header::ALT_SVC, place);
+                }
+                response
+            }
+        },
+    ))
+}
+
 pub(crate) async fn serve<F>(
     listener: TcpListener,
     router: Router,
@@ -214,9 +291,36 @@ where
 {
     options.validate()?;
     let (drain, _) = watch::channel(ConnectionCommand::Running);
+    #[cfg(feature = "tls")]
+    let _certificates = options.tls.clone().map(|tls| {
+        let mut following = JoinSet::new();
+        following.spawn(tls.follow_files());
+        following
+    });
     let mut connections = JoinSet::new();
     tokio::pin!(shutdown);
     let capacity = Arc::new(Semaphore::new(options.max_connections));
+    #[cfg(feature = "http3")]
+    let router = match options
+        .tls
+        .as_ref()
+        .and_then(|tls| Some((tls, tls.http3()?)))
+    {
+        Some((tls, http3)) => {
+            let address = listener.local_addr().map_err(WebError::Server)?;
+            connections.spawn(crate::http3::serve(
+                crate::http3::listen(address)?,
+                tls.clone(),
+                router.clone(),
+                Arc::clone(&capacity),
+                options.clone(),
+                drain.subscribe(),
+            ));
+            let port = http3.public_port.unwrap_or(address.port());
+            advertised(router, crate::http3::advertisement(port))
+        }
+        None => router,
+    };
     let mut accept_ready = Instant::now();
     let trigger = loop {
         tokio::select! {
@@ -227,7 +331,7 @@ where
                 tokio::time::sleep_until(accept_ready).await;
                 let permit = Arc::clone(&capacity).acquire_owned().await.map_err(|_| io::Error::other("connection capacity unavailable"))?;
                 listener.accept().await.map(|accepted| (accepted, permit))
-            }, if connections.len() < options.max_connections => {
+            }, if connections.len() <= options.max_connections => {
                 let ((stream, address), permit) = match accepted {
                     Ok(accepted) => accepted,
                     Err(_) => {
@@ -238,10 +342,17 @@ where
                         continue;
                     }
                 };
-                let service = TowerToHyperService::new(Extension(ConnectInfo(address)).layer(router.clone()));
+                let router = router.clone();
                 let options = options.clone();
                 let mut shutdown = drain.subscribe();
                 connections.spawn(async move {
+                    let stream = tokio::select! {
+                        biased;
+                        _ = shutdown.changed() => return,
+                        stream = secured(stream, &options) => stream,
+                    };
+                    let Some((stream, certificate)) = stream else { return };
+                    let service = TowerToHyperService::new(Connected { router, address, certificate });
                     let tasks = ConnectionTasks::new();
                     let mut builder = Builder::new(tasks.0.clone());
                     builder.http1().timer(TokioTimer::new())
@@ -286,12 +397,24 @@ where
         .copied()
         .unwrap_or(ShutdownReason::RuntimeFailure);
     let _ = drain.send(ConnectionCommand::Drain);
-    let drain_connections = async { while connections.join_next().await.is_some() {} };
+    let sockets = Arc::clone(&capacity);
+    let all = u32::try_from(options.max_connections).unwrap_or(u32::MAX);
+    let drain_connections = async {
+        while connections.join_next().await.is_some() {}
+        // Web sockets have left their connection. They still have its permit.
+        let _ = sockets.acquire_many(all).await;
+    };
     if policy.force_after_grace() {
         if tokio::time::timeout(policy.grace_period(), drain_connections)
             .await
             .is_err()
         {
+            if connections.is_empty() {
+                scafra_foundation::warn!("web sockets were open when the application stopped");
+                return trigger
+                    .map(|reason| ServerOutcome { reason })
+                    .map_err(ServerError::from);
+            }
             let _ = drain.send(ConnectionCommand::Force);
             while connections.join_next().await.is_some() {}
             return Err(ServerError::GracefulShutdownTimeout { reason, policy });

@@ -193,13 +193,13 @@ def main():
             if mode == 'banner':
                 assert f'  server       http://127.0.0.1:{port}' in text
             elif mode == 'compact':
-                assert '\n  Scafra 0.1.0\n' in text
+                assert '\n  Scafra 2.0.0-alpha.2\n' in text
                 assert f'  server       http://127.0.0.1:{port}' not in text
             elif mode == 'debug':
                 assert 'cfg111_debug_marker' in text
             elif mode == 'default':
                 assert 'cfg111_debug_marker' not in text
-                assert '\n  Scafra 0.1.0\n' not in text
+                assert '\n  Scafra 2.0.0-alpha.2\n' not in text
         print(feature, 'PASSED', flush=True)
     worker = out / 'scheduler-only'
     (worker / 'src').mkdir(parents=True)

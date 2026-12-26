@@ -1,0 +1,107 @@
+//! Mail about accounts. It is written in the background, so that a page takes
+//! as long to answer whether or not somebody gets mail.
+//!
+//! While you develop, mail is not sent. It is at <http://127.0.0.1:8080/_scafra>.
+
+use askama::Template;
+use scafra::prelude::*;
+use scafra_mail::{Mail, Mailer};
+use serde::{Deserialize, Serialize};
+
+use crate::accounts::{AccountChanged, PasswordForgotten, RegisteredTwice, RegistrationStarted};
+
+#[derive(Debug, Default, Serialize, Deserialize, Config)]
+#[config(prefix = "app")]
+pub struct AppSettings {
+    /// The address that people use, for the links in mail. It is not taken
+    /// from the request, because the sender of a request chooses what is there.
+    #[config(required)]
+    pub url: String,
+}
+
+#[derive(Template)]
+#[template(path = "mail.html")]
+struct Letter<'a> {
+    name: &'a str,
+    text: &'a str,
+    /// The words on the button, and where it leads.
+    link: Option<(&'a str, String)>,
+}
+
+/// Writes to people.
+#[service]
+pub struct Letters {
+    mailer: Mailer,
+    settings: Settings<AppSettings>,
+}
+
+impl Letters {
+    fn address(&self, path: &str) -> String {
+        format!("{}{path}", self.settings.url.trim_end_matches('/'))
+    }
+
+    async fn send(&self, to: &str, subject: &str, letter: Letter<'_>) -> Result<()> {
+        let mail = Mail::to(to)
+            .subject(subject)
+            .html(letter.render().map_err(AppError::internal)?);
+        self.mailer.send(mail).await?;
+        Ok(())
+    }
+}
+
+#[on_event(background)]
+async fn welcome(event: &RegistrationStarted, letters: Arc<Letters>) -> Result<()> {
+    let link = letters.address(&format!("/confirm/{}", event.secret));
+    let letter = Letter {
+        name: &event.name,
+        text: "Follow the link within a day to finish your registration. \
+               If it was not you, you can delete this mail.",
+        link: Some(("Finish the registration", link)),
+    };
+    letters
+        .send(&event.email, "Finish your registration", letter)
+        .await
+}
+
+#[on_event(background)]
+async fn already_here(event: &RegisteredTwice, letters: Arc<Letters>) -> Result<()> {
+    let letter = Letter {
+        name: &event.name,
+        text: "Somebody tried to register with your address. You have an account already. \
+               If it was you, sign in, or choose a new password.",
+        link: Some(("Choose a new password", letters.address("/password/forgot"))),
+    };
+    letters
+        .send(&event.email, "You have an account already", letter)
+        .await
+}
+
+#[on_event(background)]
+async fn new_password(event: &PasswordForgotten, letters: Arc<Letters>) -> Result<()> {
+    let link = letters.address(&format!("/password/reset/{}", event.secret));
+    let letter = Letter {
+        name: &event.name,
+        text: "Follow the link within an hour to choose a new password. \
+               If you did not ask for it, you can delete this mail.",
+        link: Some(("Choose a new password", link)),
+    };
+    letters
+        .send(&event.email, "Choose a new password", letter)
+        .await
+}
+
+#[on_event(background)]
+async fn changed(event: &AccountChanged, letters: Arc<Letters>) -> Result<()> {
+    let text = format!(
+        "{} If it was not you, choose a new password at once.",
+        event.what
+    );
+    let letter = Letter {
+        name: &event.name,
+        text: &text,
+        link: Some(("Choose a new password", letters.address("/password/forgot"))),
+    };
+    letters
+        .send(&event.email, "Your account was changed", letter)
+        .await
+}

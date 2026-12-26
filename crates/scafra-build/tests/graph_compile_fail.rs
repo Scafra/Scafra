@@ -43,18 +43,13 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
         ),
         (
             "qualified",
-            "qualified paths are not supported",
+            "Scafra graph is missing dependency `Dependency` required by `Service`",
             "src/service.rs:4",
         ),
         (
-            "foreign_output",
-            "must return a public application-owned resource struct",
-            "src/providers.rs:5",
-        ),
-        (
             "ambiguous",
-            "ambiguous public graph type `Shared`",
-            "src/first.rs:4",
+            "Scafra graph is missing dependency `Shared` required by `Service`",
+            "src/service.rs:5",
         ),
     ];
     let target = TemporaryTarget::new();
@@ -83,13 +78,10 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
             "{fixture} lost source context:\n{stderr}"
         );
         if fixture == "ambiguous" {
+            // `first::Shared` is a service, but the field names `second::Shared`.
             assert!(
-                stderr.contains("src/second.rs:2"),
-                "{fixture} did not identify the colliding declaration:\n{stderr}"
-            );
-            assert!(
-                stderr.contains("src/service.rs"),
-                "{fixture} did not identify the affected graph declaration:\n{stderr}"
+                stderr.contains("crate::second::Shared"),
+                "{fixture} did not identify which `Shared` is missing:\n{stderr}"
             );
             assert!(
                 !stderr.contains("mismatched types"),
@@ -138,5 +130,58 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
     assert!(
         stderr.contains("AsyncResource") && stderr.contains("UnmanagedPool"),
         "async shutdown trait-bound diagnostic was not useful:\n{stderr}"
+    );
+}
+
+/// Two types with one name in different modules are two types, and a function
+/// may provide a type that another crate owns.
+#[test]
+fn types_are_told_apart_by_their_full_path() {
+    let target = env::temp_dir().join(format!("scafra-build-graph-paths-{}", std::process::id()));
+    fs::create_dir_all(&target).expect("temporary cargo target should be creatable");
+    let target = TemporaryTarget(target);
+    for fixture in ["same_name", "foreign_output"] {
+        let output = Command::new("cargo")
+            .args(["check", "--offline", "--manifest-path"])
+            .arg(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("tests/fixtures")
+                    .join(fixture)
+                    .join("Cargo.toml"),
+            )
+            .env("CARGO_TARGET_DIR", &target.0)
+            .output()
+            .unwrap_or_else(|error| panic!("could not check {fixture} graph fixture: {error}"));
+        assert!(
+            output.status.success(),
+            "{fixture} stderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn a_test_replacement_of_the_wrong_type_does_not_compile() {
+    let target = env::temp_dir().join(format!(
+        "scafra-build-graph-replacement-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&target).expect("temporary cargo target should be creatable");
+    let target = TemporaryTarget(target);
+    let output = Command::new("cargo")
+        .args(["check", "--tests", "--offline", "--manifest-path"])
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/wrong_replacement/Cargo.toml"),
+        )
+        .env("CARGO_TARGET_DIR", &target.0)
+        .output()
+        .expect("could not check the replacement fixture");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the fixture compiled");
+    assert!(
+        stderr.contains("the application graph has no component of type `")
+            && stderr.contains("String`"),
+        "{stderr}"
     );
 }

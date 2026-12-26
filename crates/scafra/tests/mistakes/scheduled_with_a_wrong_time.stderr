@@ -1,0 +1,7 @@
+error: `61 * * * *` is not a cron expression: Component error: Number out of bounds
+       write minute, hour, day, month and weekday, for example `cron = "0 3 * * *"` for every night at three
+         help: `scafra explain SCF0207` tells more
+ --> tests/mistakes/scheduled_with_a_wrong_time.rs:3:20
+  |
+3 | #[scheduled(cron = "61 * * * *")]
+  |                    ^^^^^^^^^^^^

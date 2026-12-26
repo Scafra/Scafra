@@ -113,19 +113,20 @@ fn unknown_endpoint_groups_are_rejected_without_echoing_configured_values() {
             endpoints,
             ..Default::default()
         };
-        let error = config
-            .validate()
-            .expect_err("unknown endpoint must fail validation");
+        // Extensions add names, so the router is the first to know them all.
+        let error =
+            scafra_actuator::try_router(&config).expect_err("unknown endpoint must be refused");
         assert_eq!(
             error,
             scafra_actuator::HealthRegistryError::InvalidEndpointSelection
         );
         assert!(!error.to_string().contains("private-typo"));
-        assert!(matches!(
-            scafra_actuator::try_router(&config),
-            Err(scafra_actuator::HealthRegistryError::InvalidEndpointSelection)
-        ));
     }
+    let empty_name = ActuatorConfig {
+        endpoints: EndpointSelection::Pattern("health,".to_owned()),
+        ..Default::default()
+    };
+    assert!(empty_name.validate().is_err());
     assert!(ActuatorConfig {
         endpoints: EndpointSelection::Pattern(String::new()),
         ..Default::default()

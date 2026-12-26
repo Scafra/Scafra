@@ -1,0 +1,206 @@
+//! Counters in a server that speaks the protocol of Redis.
+//!
+//! It shows each part of an extension. Replace the service with your own:
+//!
+//! | Part | Here |
+//! |---|---|
+//! | Settings | [`CountersSettings`] |
+//! | What applications inject | [`Counters`], made by [`counters`] |
+//! | The end of the application | `AsyncResource` |
+//! | Health | `extension.health_check` |
+//! | A server while people develop | [`container`] |
+//! | A version for tests | [`Place::Memory`] |
+//! | A page in the Dev UI | [`report`] |
+//! | The versions of Scafra that fit | the last line |
+
+#![forbid(unsafe_code)]
+
+use std::{collections::BTreeMap, future::Future, sync::Arc, time::Duration};
+
+use scafra::{
+    extension::{Container, DevError, Extension},
+    prelude::*,
+    reports::Report,
+};
+use serde::{Deserialize, Serialize};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::TcpStream,
+    sync::Mutex,
+};
+
+/// The section `counters` of the configuration.
+#[derive(Debug, Clone, Serialize, Deserialize, Config)]
+#[config(prefix = "counters")]
+#[serde(default)]
+pub struct CountersSettings {
+    /// Host and port of the server.
+    pub address: Option<String>,
+    pub timeout_ms: u64,
+}
+
+impl Default for CountersSettings {
+    fn default() -> Self {
+        Self {
+            address: None,
+            timeout_ms: 2_000,
+        }
+    }
+}
+
+/// Say what to do about it, and leave out passwords.
+#[derive(Debug, thiserror::Error)]
+pub enum CountersError {
+    #[error(
+        "set `counters.address`, for example with the environment variable SCAFRA_COUNTERS_ADDRESS"
+    )]
+    NoAddress,
+    #[error(transparent)]
+    Development(#[from] DevError),
+    #[error("the server for counters did not answer: {0}")]
+    Connection(#[from] std::io::Error),
+    #[error("the server for counters did not answer in time")]
+    Timeout,
+    #[error("the server for counters gave an answer that was not expected")]
+    Answer,
+}
+
+#[cfg(feature = "web")]
+impl From<CountersError> for scafra::AppError {
+    fn from(error: CountersError) -> Self {
+        Self::internal(error)
+    }
+}
+
+/// Counts things. Clones share the same counters.
+#[derive(Clone)]
+pub struct Counters(Arc<Place>);
+
+enum Place {
+    Server {
+        address: String,
+        timeout: Duration,
+    },
+    /// For tests, which should not need a server.
+    Memory(Mutex<BTreeMap<String, i64>>),
+}
+
+impl Counters {
+    /// Adds one, and answers with the new number.
+    pub async fn add(&self, name: &str) -> Result<i64, CountersError> {
+        match &*self.0 {
+            Place::Memory(numbers) => {
+                let mut numbers = numbers.lock().await;
+                let number = numbers.entry(name.to_owned()).or_default();
+                *number += 1;
+                Ok(*number)
+            }
+            Place::Server { address, timeout } => {
+                let answer = within(*timeout, ask(address, &["INCR", name])).await?;
+                let number = answer.strip_prefix(':').ok_or(CountersError::Answer)?;
+                number.parse().map_err(|_| CountersError::Answer)
+            }
+        }
+    }
+
+    pub async fn is_healthy(&self) -> bool {
+        match &*self.0 {
+            Place::Memory(_) => true,
+            Place::Server { address, timeout } => {
+                let answer = within(*timeout, ask(address, &["PING"])).await;
+                answer.is_ok_and(|answer| answer == "+PONG")
+            }
+        }
+    }
+}
+
+/// Runs when the application ends, after everything that uses the counters.
+/// Close connections here.
+impl AsyncResource for Counters {
+    type ShutdownError = std::convert::Infallible;
+
+    async fn shutdown(
+        &self,
+        _reason: ShutdownReason,
+        _policy: ShutdownPolicy,
+    ) -> Result<(), Self::ShutdownError> {
+        Ok(())
+    }
+}
+
+async fn within<T>(
+    timeout: Duration,
+    work: impl Future<Output = Result<T, CountersError>>,
+) -> Result<T, CountersError> {
+    let finished = tokio::time::timeout(timeout, work).await;
+    finished.unwrap_or(Err(CountersError::Timeout))
+}
+
+/// One question on a connection of its own. A real library keeps connections.
+async fn ask(address: &str, words: &[&str]) -> Result<String, CountersError> {
+    let mut connection = BufReader::new(TcpStream::connect(address).await?);
+    // The length of each word is sent first, so a word can have any content.
+    let mut question = format!("*{}\r\n", words.len());
+    for word in words {
+        question.push_str(&format!("${}\r\n{word}\r\n", word.len()));
+    }
+    connection.write_all(question.as_bytes()).await?;
+    let mut answer = String::new();
+    connection.read_line(&mut answer).await?;
+    Ok(answer.trim_end().to_owned())
+}
+
+/// Applications get this unless they provide `Counters` themselves.
+#[provides(default)]
+pub async fn counters(
+    settings: Settings<CountersSettings>,
+    extension: Extension,
+) -> Result<Counters, CountersError> {
+    let place = if extension.is_test() {
+        Place::Memory(Mutex::default())
+    } else {
+        let address = match &settings.address {
+            Some(address) => address.clone(),
+            None => {
+                let service = extension.dev_service(container).await?;
+                let service = service.ok_or(CountersError::NoAddress)?;
+                format!("127.0.0.1:{}", service.port())
+            }
+        };
+        let timeout = Duration::from_millis(settings.timeout_ms);
+        Place::Server { address, timeout }
+    };
+    let counters = Counters(Arc::new(place));
+    let checked = counters.clone();
+    extension.health_check("counters", move || {
+        let counters = checked.clone();
+        async move { counters.is_healthy().await }
+    });
+    extension.report(report(&counters));
+    Ok(counters)
+}
+
+/// Started in debug builds when nobody has set an address.
+fn container() -> Container {
+    Container::new("counters", "valkey/valkey:8-alpine", 6379).ready_when(["valkey-cli", "ping"])
+}
+
+/// A page in the Dev UI. Operators can read it under `/actuator` too, so it has
+/// no secrets.
+fn report(counters: &Counters) -> Report {
+    let counters = counters.clone();
+    Report::new("counters", "Counters", move || {
+        let counters = counters.clone();
+        async move {
+            let place = match &*counters.0 {
+                Place::Memory(_) => "memory",
+                Place::Server { address, .. } => address,
+            };
+            serde_json::json!([{ "place": place, "healthy": counters.is_healthy().await }])
+        }
+    })
+}
+
+// Tells applications which versions fit, before the compiler finds types that
+// do not. Change it when you have tried the library with another version.
+scafra::module!(scafra = ">=2.0, <3");

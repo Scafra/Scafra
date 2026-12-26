@@ -1,0 +1,11 @@
+mod accounts;
+mod letters;
+mod notes;
+mod pages;
+mod settings;
+mod sign_in;
+#[cfg(test)]
+mod tests;
+
+#[scafra::main(layer = pages::for_people)]
+async fn main() {}

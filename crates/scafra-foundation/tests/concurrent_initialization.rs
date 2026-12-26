@@ -20,6 +20,7 @@ fn concurrent_initialization_is_safe_and_keeps_one_policy() {
                     } else {
                         BacktraceMode::Errors
                     },
+                    ..LoggingConfig::default()
                 });
             })
         })
@@ -39,6 +40,7 @@ fn concurrent_initialization_is_safe_and_keeps_one_policy() {
         } else {
             BacktraceMode::Errors
         },
+        ..LoggingConfig::default()
     });
     assert_eq!(capture_error_backtrace().is_some(), enabled);
 }

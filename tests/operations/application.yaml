@@ -1,0 +1,11 @@
+server:
+  host: 127.0.0.1
+data:
+  max_connections: 2
+actuator:
+  endpoints: [health, ready]
+notes:
+  archive: nowhere
+clients:
+  notebook:
+    certificate_reload_seconds: 1

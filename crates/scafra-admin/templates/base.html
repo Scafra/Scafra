@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ heading }} · {{ frame.title }}</title>
+<link rel="stylesheet" href="/admin/style.css">
+</head>
+<body>
+<a class="skip" href="#content">Go to the content</a>
+<header>
+<a class="name" href="/admin">{{ frame.title }}</a>
+<span class="quiet">{{ frame.user }}</span>
+{% if let Some(path) = frame.logout %}<form method="post" action="{{ path }}"><button>Sign out</button></form>{% endif %}
+</header>
+<nav aria-label="Administration">
+{% for group in frame.menu %}{% if !group.1.is_empty() %}
+<h2>{{ group.0 }}</h2>
+<ul>{% for link in group.1 %}<li><a href="{{ link.address }}"{% if link.address == frame.here %} aria-current="page"{% endif %}>{{ link.title }}</a></li>{% endfor %}</ul>
+{% endif %}{% endfor %}
+</nav>
+<main id="content">
+<h1>{{ heading }}</h1>
+{% if let Some(notice) = notice %}<p class="notice{% if notice.is_bad %} bad{% endif %}" role="status">{{ notice.text }}</p>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{% extends "signed_in.html" %}
+{% block title %}Turn off the second factor{% endblock %}
+{% block main %}
+<h1>Turn off the second factor</h1>
+<form method="post" action="/account/second-factor/remove" class="card">
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Turn it off</button>
+</form>
+<p><a href="/account">Back</a></p>
+{% endblock %}

@@ -1,0 +1,6 @@
+error: add the response of this variant, for example `#[problem(status = 404)]`
+         help: `scafra explain SCF0222` tells more
+ --> tests/mistakes/problem_without_a_status.rs:5:5
+  |
+5 |     Closed,
+  |     ^^^^^^

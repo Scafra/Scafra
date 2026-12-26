@@ -1,0 +1,13 @@
+[package]
+name = "scafra-graph-same-name-fixture"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+scafra = { path = "../../../../scafra", features = ["standard"] }
+
+[build-dependencies]
+scafra-build = { path = "../../../../scafra-build" }

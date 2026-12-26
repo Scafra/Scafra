@@ -6,14 +6,23 @@ use std::{
     net::{IpAddr, SocketAddr},
 };
 
+/// Why the console is not started.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BootUiPolicyError {
+    /// The host is not an IP address.
     InvalidHost,
+    /// The port is not valid.
     InvalidPort,
+    /// The path is not valid.
     InvalidPath,
+    /// The console only listens on this computer.
     LoopbackRequired,
+    /// The address can be reached from outside, so a login is needed.
     AuthenticationRequired,
+    /// The configuration of the login is not valid.
     InvalidSecurityConfiguration,
+    /// The configuration of the server is not valid.
     InvalidServerConfiguration,
 }
 

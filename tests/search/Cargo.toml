@@ -1,0 +1,23 @@
+[package]
+name = "search"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Finds rows by their meaning, in PostgreSQL with pgvector and in MySQL"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[features]
+default = ["postgres"]
+postgres = ["scafra/postgres"]
+mysql = ["scafra/mysql"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+scafra = { path = "../../crates/scafra", features = ["web"] }
+scafra-ai = { path = "../../crates/scafra-ai", features = ["documents"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros"] }
+scafra = { path = "../../crates/scafra", features = ["test"] }

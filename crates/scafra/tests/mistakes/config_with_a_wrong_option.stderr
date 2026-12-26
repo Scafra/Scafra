@@ -1,0 +1,6 @@
+error: unknown config option; expected `prefix = "..."`
+         help: `scafra explain SCF0220` tells more
+ --> tests/mistakes/config_with_a_wrong_option.rs:4:10
+  |
+4 | #[config(section = "mail")]
+  |          ^^^^^^^

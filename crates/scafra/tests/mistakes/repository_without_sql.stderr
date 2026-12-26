@@ -1,0 +1,6 @@
+error: add `#[query("select ...")]` or a body, so Scafra knows what the method does
+         help: `scafra explain SCF0302` tells more
+ --> tests/mistakes/repository_without_sql.rs:5:5
+  |
+5 |     async fn popular(&self) -> Result<Vec<i64>, DataError>;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

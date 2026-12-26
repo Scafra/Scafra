@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::{path::PathBuf, process::Command};
 
 #[test]
-fn foundation_is_independent_and_phase_owners_depend_on_it_directly() {
+fn what_runs_while_compiling_brings_no_runtime() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
     let output = Command::new(env!("CARGO"))
         .args([
@@ -43,12 +43,21 @@ fn foundation_is_independent_and_phase_owners_depend_on_it_directly() {
             .collect::<Vec<_>>()
     };
 
-    let foundation_dependencies = dependency_names("scafra-foundation");
-    assert!(!foundation_dependencies
-        .iter()
-        .any(|name| name.starts_with("scafra")));
+    let of_scafra = |name: &str| {
+        let mut names = dependency_names(name);
+        names.retain(|name| name.starts_with("scafra"));
+        names.sort();
+        names.dedup();
+        names
+    };
+    assert!(of_scafra("scafra-plan").is_empty());
+    assert_eq!(of_scafra("scafra-foundation"), ["scafra-plan"]);
+    // These run on the computer that compiles. With more of Scafra they would
+    // compile Tokio and the logging a second time in each application.
+    assert_eq!(of_scafra("scafra-build"), ["scafra-plan"]);
+    assert_eq!(of_scafra("scafra-macros"), ["scafra-build", "scafra-plan"]);
 
-    for consumer in ["scafra-core", "scafra-build", "scafra-macros", "scafra-cli"] {
+    for consumer in ["scafra-core", "scafra-cli"] {
         assert!(
             dependency_names(consumer)
                 .iter()

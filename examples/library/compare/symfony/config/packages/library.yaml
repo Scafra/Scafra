@@ -1,0 +1,3 @@
+parameters:
+    library.loan_days: 14
+    library.sender: library@example.com

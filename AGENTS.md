@@ -2,8 +2,8 @@
 
 Inspect the relevant source, tests, manifests and CI before editing. Local code
 and executable evidence take precedence over historical plans. Preserve existing
-instructions and unrelated local edits. This workspace is currently 0.1.0 with
-Rust 1.88 MSRV; [API policy](docs/api-stability.md) is proposed, not a shipped
+instructions and unrelated local edits. This workspace is currently 2.0.0-rc.4 with
+Rust 1.94 MSRV; [API policy](docs/api-stability.md) is proposed, not a shipped
 1.0 guarantee. Follow [contributing](docs/contributing.md) and existing conventions.
 
 ## Engineering principles

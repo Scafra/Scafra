@@ -64,8 +64,10 @@ layers to remain reusable and testable.
 ```mermaid
 flowchart LR
     CLI[scafra-cli] --> BUILD[scafra-build]
+    PLAN[scafra-plan] --> BUILD
     BUILD --> MACROS[scafra-macros]
-    MACROS --> CORE[scafra-core]
+    PLAN --> FOUNDATION
+    FOUNDATION --> CORE[scafra-core]
     CONFIG[scafra-config] --> FACADE[scafra]
     WEB[scafra-web] --> FACADE
     FOUNDATION[scafra-foundation] --> WEB
@@ -73,6 +75,10 @@ flowchart LR
     MACROS --> FACADE
     FACADE --> APP[Application imports as scafra]
 ```
+
+`scafra-plan` has the few types that both an application and the macros need. The
+macros run on the computer that compiles, and must not bring Tokio, the logging or
+another package of the application with them: it would be compiled twice.
 
 ## Compile-time composition
 

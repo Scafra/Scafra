@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block content %}
+{% for action in actions %}
+<form class="filters" method="post" action="{{ action.address }}">
+{% if let Some(field) = action.field %}<label>{{ field.1 }} <input name="{{ field.0 }}" required></label>{% endif %}
+<button>{{ action.title }}</button>
+</form>
+{% endfor %}
+{% if parts.is_empty() %}<p class="quiet">There is nothing here now.</p>{% endif %}
+{% for part in parts %}
+{% if !part.title.is_empty() %}<h2>{{ part.title }}</h2>{% endif %}
+{% if !part.text.is_empty() %}<pre>{{ part.text }}</pre>{% endif %}
+{% if !part.rows.is_empty() %}
+<div class="scroll"><table>
+<thead><tr>{% for title in part.titles %}<th scope="col">{{ title }}</th>{% endfor %}{% if part.has_buttons %}<th scope="col">Do</th>{% endif %}</tr></thead>
+<tbody>
+{% for row in part.rows %}<tr>
+{% for cell in row.cells %}<td>{{ cell }}</td>{% endfor %}
+{% if part.has_buttons %}<td class="buttons">{% for button in row.buttons %}<form method="post" action="{{ button.address }}"><input type="hidden" name="{{ button.field }}" value="{{ button.value }}">{% if let Some(text) = button.text %}<input class="short" name="{{ text.0 }}" aria-label="{{ text.1 }}" placeholder="{{ text.1 }}" required>{% endif %}<button>{{ button.title }}</button></form>{% endfor %}</td>{% endif %}
+</tr>{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endfor %}
+{% endblock %}

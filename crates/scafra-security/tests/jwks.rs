@@ -746,3 +746,28 @@ async fn provider_failure_denies_before_the_protected_handler_runs() {
     assert!(!body.contains("provider-body-sentinel"));
     assert!(!body.contains(&jwt));
 }
+
+#[tokio::test]
+async fn a_token_is_refused_when_its_key_was_withdrawn_although_it_was_remembered() {
+    let (uri, provider) = serve_controlled(valid_jwks()).await;
+    let policy = JwtConfig {
+        cache_ttl_seconds: 1,
+        refresh_cooldown_seconds: 1,
+        ..Default::default()
+    };
+    let router = configured_remote_router(uri, policy);
+    let jwt = token("https://issuer.test", KEY_ID);
+    for _ in 0..3 {
+        assert_eq!(authorize(router.clone(), &jwt).await.0, StatusCode::OK);
+    }
+    let mut other = valid_jwks();
+    other["keys"][0]["n"] = json!(JWKS_N.replace("tEaY79", "tEaY78"));
+    let others = [valid_jwks_for("another-key"), other];
+    for document in others {
+        let text = document.to_string();
+        provider.replace(StatusCode::OK, text).await;
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        let status = authorize(router.clone(), &jwt).await.0;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+}

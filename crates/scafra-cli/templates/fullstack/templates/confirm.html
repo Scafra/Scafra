@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Finish your registration{% endblock %}
+{% block main %}
+<h1>Finish your registration</h1>
+<form method="post" class="card">
+<p>Write the password that you chose when you registered.</p>
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Go on</button>
+</form>
+<p>Did it not work? <a href="/register">Register again</a></p>
+{% endblock %}

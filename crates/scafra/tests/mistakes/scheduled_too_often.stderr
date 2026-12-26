@@ -1,0 +1,6 @@
+error: the time must be more than zero
+         help: `scafra explain SCF0207` tells more
+ --> tests/mistakes/scheduled_too_often.rs:3:21
+  |
+3 | #[scheduled(every = "0s")]
+  |                     ^^^^

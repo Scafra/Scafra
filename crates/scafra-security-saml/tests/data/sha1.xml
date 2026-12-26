@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:unused="urn:unused" ID="_response" Version="2.0" IssueInstant="2026-01-01T12:00:00Z" Destination="https://shop.example.com/login/saml/callback" InResponseTo="_request">
+  <saml:Issuer>https://idp.example.com</saml:Issuer>
+  <samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>
+  <saml:Assertion xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" ID="_assertion" Version="2.0" IssueInstant="2026-01-01T12:00:00Z">
+    <saml:Issuer>https://idp.example.com</saml:Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><ds:SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/><ds:Reference URI="#_assertion"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"><ec:InclusiveNamespaces xmlns:ec="http://www.w3.org/2001/10/xml-exc-c14n#" PrefixList="xs #default"/></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><ds:DigestValue>hKmc2rpT+o0tSWnO+QY7xmtRz/fIWo9h4tRSbBm4Iq8=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>BdMIegZ1Gh4xjZECBzfEXgJWLy5OMQlpJF8cVoSzTNq69fVCel5qIU1M+N2qpWKn
+4LuNdI0cLRSuVZHwxKlXTpnHRdUloIN3hYAi759G+ZEhQCwboPNbWe+IubwjIkuX
+7+chvYt9RSi4LIkgI/fBsZhz47tCcXfXRVNIHOB8lK0C3raRduGjj2Ohedr1sNVF
+7ZbPQ3dzx9oYl46LBEAqsh8Y5FlD5ZPSprgapl0jm2q7bO0W6jlwPaOq+EBYTq9c
+ObfVoCaueSIoGEdeBhqpEhiKxMBBx75EON5AWQdfbSDLHx+GcqBgsRJS6oobu0bk
+rnsDMoc4R9Zq7WAzGk2s7A==</ds:SignatureValue><ds:KeyInfo><ds:X509Data>
+<ds:X509Certificate>MIIC/zCCAeegAwIBAgIUe34rn8TufRVXHxHbfFGyQV1tfZIwDQYJKoZIhvcNAQEL
+BQAwDjEMMAoGA1UEAwwDcnNhMCAXDTI2MTIyNTE5MzkwMVoYDzIxMjYxMjAxMTkz
+OTAxWjAOMQwwCgYDVQQDDANyc2EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEK
+AoIBAQCfmupmtsun2R3pLYxaaWQsb5c+rH9tJs1KtkVplwjaXV1c2OP6CxfjI6VF
+sjlf9Er5egKC3f9UZJ3Oq0O9awEH3c+CBjPKybPQ1B466htmWLJ8YhFlh+FN5J4z
+FK9bmhMZIlZO4L0D5V/vLTjiECt4EWwmMjkO3mZ0U2Iw4OP6S7a0x/alxpeOZo4O
+fDlhzAknn9RCpxoU6bgoCt4kg5lxdub8/mr0RWDMAdl+VuPLx24enps0RjRB9MnW
+49FW51SzDwiPWVTD+P8Ev4didgwke5Iq2areOdBa3PBUG5jzpk81niPzKQxb++O1
+T1kCitKRkmKKKQ/tFkwiUmA0jRH9AgMBAAGjUzBRMB0GA1UdDgQWBBRIjuoE5NB3
+pqQ/S+i6VSuKN/rmKzAfBgNVHSMEGDAWgBRIjuoE5NB3pqQ/S+i6VSuKN/rmKzAP
+BgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQBAGRwmxoR7FQBk6D0E
+f6M+xRfVaq4m/xGNoASfW5BfkcLh+n7DTAZO8w+MmiSm0+z10RLq3viktWkNbVRn
+2fbzXG/syI8zGR1cMOJye13waQjUnpkQf7+kEzBEcyzeDKfAPX3Pt4NivPEwcR4O
+bHFz8QnmU5WYLnxhNbT/AtpAu4E15hhaSCG7eyRKmeBKN+2RNLGBXxAwqiOVgTUj
+IlXltcH8QAEzCB+W3a4T2BQICKHETve38MuaBndZhqaaBzxCimDota02s+QMJmGu
+2m2ZdqLvGbA1Yi7gYBWrwc379AWm6cnSWojgrysLAHncihvhNrMFzfbbzQcYMEPX
+T1ly
+</ds:X509Certificate>
+</ds:X509Data></ds:KeyInfo></ds:Signature>
+    <saml:Subject>
+      <saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@example.com</saml:NameID>
+      <saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="_request" Recipient="https://shop.example.com/login/saml/callback" NotOnOrAfter="2026-01-01T12:05:00.123Z"/></saml:SubjectConfirmation>
+    </saml:Subject>
+    <saml:Conditions NotBefore="2026-01-01T11:55:00Z" NotOnOrAfter="2026-01-01T12:05:00Z"><saml:AudienceRestriction><saml:Audience>https://shop.example.com/login/saml/metadata</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+    <saml:AuthnStatement AuthnInstant="2026-01-01T12:00:00Z"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>
+    <saml:AttributeStatement>
+      <saml:Attribute Name="groups"><saml:AttributeValue xsi:type="xs:string">staff</saml:AttributeValue><saml:AttributeValue xsi:type="xs:string">Køb &amp; salg &lt;1&gt;</saml:AttributeValue></saml:Attribute>
+      <saml:Attribute Name="display" FriendlyName="a &quot;quoted&quot; name"><saml:AttributeValue><![CDATA[Ada <Lovelace>]]></saml:AttributeValue></saml:Attribute>
+    </saml:AttributeStatement>
+  </saml:Assertion>
+</samlp:Response>

@@ -1,0 +1,144 @@
+[
+  {
+    "name": "axum",
+    "version": "0.8",
+    "folder": "axum",
+    "run": [
+      "${BENCH_TARGET}/release/bench-axum"
+    ]
+  },
+  {
+    "name": "axum-layers",
+    "version": "0.8 with tower-http",
+    "folder": "axum",
+    "run": [
+      "${BENCH_TARGET}/release/bench-axum"
+    ],
+    "env": {
+      "PROTECTED": "1"
+    }
+  },
+  {
+    "name": "scafra",
+    "version": "2.0.0",
+    "folder": "scafra",
+    "run": [
+      "${BENCH_TARGET}/release/bench-scafra"
+    ],
+    "env": {
+      "SCAFRA_PROFILE": "production",
+      "SCAFRA_DATA_URL": "${DATABASE_URL}",
+      "SCAFRA_SECURITY_JWT_SECRET": "${JWT_SECRET}"
+    }
+  },
+  {
+    "name": "spring",
+    "version": "4.2.1",
+    "folder": "spring",
+    "run": [
+      "java",
+      "-Xmx512m",
+      "${AOT}",
+      "-jar",
+      "run/app.jar"
+    ]
+  },
+  {
+    "name": "quarkus",
+    "version": "4.0.2",
+    "folder": "quarkus",
+    "run": [
+      "java",
+      "-Xmx512m",
+      "${AOT}",
+      "-jar",
+      "target/quarkus-app/quarkus-run.jar"
+    ]
+  },
+  {
+    "name": "micronaut",
+    "version": "5.2.11",
+    "folder": "micronaut",
+    "run": [
+      "java",
+      "-Xmx512m",
+      "${AOT}",
+      "-cp",
+      "target/app.jar:target/lib/*",
+      "bench.Application"
+    ]
+  },
+  {
+    "name": "aspnet-core",
+    "version": "10.0",
+    "folder": "aspnet-core/publish",
+    "run": [
+      "dotnet",
+      "app.dll"
+    ],
+    "env": {
+      "ASPNETCORE_URLS": "http://127.0.0.1:8080",
+      "ASPNETCORE_ENVIRONMENT": "Production"
+    }
+  },
+  {
+    "name": "laravel",
+    "version": "13 with Octane on FrankenPHP",
+    "folder": "laravel",
+    "run": [
+      "frankenphp",
+      "php-cli",
+      "artisan",
+      "octane:frankenphp",
+      "--host=127.0.0.1",
+      "--port=8080",
+      "--workers=${WORKERS}",
+      "--max-requests=1000000000",
+      "--log-level=warn"
+    ],
+    "env": {
+      "WORKERS": "${WORKERS}",
+      "PHPRC": "${HERE}/php.ini",
+      "GODEBUG": "cgocheck=0",
+      "APP_ENV": "production",
+      "APP_DEBUG": "false",
+      "APP_KEY": "base64:bm90IGEgc2VjcmV0IG9mIGFueXRoaW5nIGF0IGFsbCE=",
+      "LOG_CHANNEL": "stderr",
+      "LOG_LEVEL": "error",
+      "CACHE_STORE": "array",
+      "SESSION_DRIVER": "array"
+    },
+    "prepare": [
+      "frankenphp",
+      "php-cli",
+      "artisan",
+      "optimize",
+      "--quiet"
+    ]
+  },
+  {
+    "name": "symfony",
+    "version": "8 on FrankenPHP",
+    "folder": "symfony",
+    "run": [
+      "frankenphp",
+      "run",
+      "--config",
+      "Caddyfile"
+    ],
+    "env": {
+      "WORKERS": "${WORKERS}",
+      "PHPRC": "${HERE}/php.ini",
+      "GODEBUG": "cgocheck=0",
+      "APP_ENV": "prod",
+      "APP_DEBUG": "0"
+    },
+    "prepare": [
+      "frankenphp",
+      "php-cli",
+      "bin/console",
+      "cache:warmup",
+      "--quiet"
+    ]
+  }
+]

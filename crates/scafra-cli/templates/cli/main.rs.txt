@@ -1,0 +1,41 @@
+use clap::Parser;
+use scafra::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// The arguments of the program. `--help` shows the comments.
+#[derive(Parser)]
+struct Arguments {
+    /// Who to greet
+    name: String,
+    /// How often
+    #[arg(long, default_value_t = 1)]
+    times: usize,
+}
+
+/// Settings from `application.yaml` and the environment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, Config)]
+#[config(prefix = "greeting")]
+pub struct Greeting {
+    word: String,
+}
+
+#[service]
+pub struct Greeter {
+    settings: Settings<Greeting>,
+}
+
+impl Greeter {
+    fn greet(&self, name: &str) -> String {
+        format!("{}, {name}!", self.settings.word)
+    }
+}
+
+/// Components are injected. An error ends the program with the code 1.
+#[scafra::main(cli)]
+async fn main(greeter: Arc<Greeter>) -> Result<()> {
+    let arguments = Arguments::parse_from(scafra::arguments());
+    for _ in 0..arguments.times {
+        println!("{}", greeter.greet(&arguments.name));
+    }
+    Ok(())
+}

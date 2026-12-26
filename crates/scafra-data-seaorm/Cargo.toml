@@ -1,0 +1,24 @@
+[package]
+name = "scafra-data-seaorm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "SeaORM in Scafra applications, in the same transactions as repositories"
+
+[features]
+default = []
+postgres = ["scafra/postgres", "scafra-data/postgres", "sea-orm/sqlx-postgres", "sea-query-sqlx/sqlx-postgres"]
+mysql = ["scafra/mysql", "scafra-data/mysql", "sea-orm/sqlx-mysql", "sea-query-sqlx/sqlx-mysql"]
+sqlite = ["scafra/sqlite", "scafra-data/sqlite", "sea-orm/sqlx-sqlite", "sea-query-sqlx/sqlx-sqlite"]
+
+[dependencies]
+async-trait.workspace = true
+scafra = { workspace = true, features = ["data"] }
+scafra-data = { workspace = true, features = ["seaorm"] }
+sea-orm.workspace = true
+sea-query-sqlx = { version = "0.9", default-features = false }
+
+[package.metadata.docs.rs]
+all-features = true

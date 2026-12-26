@@ -3,44 +3,107 @@ resolver = "2"
 members = [
     "crates/scafra",
     "crates/scafra-core",
+    "crates/scafra-flags",
     "crates/scafra-foundation",
+    "crates/scafra-plan",
+    "crates/scafra-telemetry",
+    "crates/scafra-devui",
+    "crates/scafra-views",
+    "crates/scafra-admin",
+    "crates/scafra-ai",
+    "crates/scafra-mail",
+    "crates/scafra-graphql",
+    "crates/scafra-languages",
+    "crates/scafra-mcp",
+    "crates/scafra-client",
+    "crates/scafra-cache",
+    "crates/scafra-messaging",
+    "crates/scafra-messaging-amqp",
+    "crates/scafra-messaging-kafka",
+    "crates/scafra-messaging-nats",
     "crates/scafra-macros",
     "crates/scafra-actuator",
     "crates/scafra-scheduler",
+    "crates/scafra-jobs",
     "crates/scafra-security",
+    "crates/scafra-security-oidc",
+    "crates/scafra-security-ldap",
+    "crates/scafra-security-saml",
+    "crates/scafra-keys",
+    "crates/scafra-session",
+    "crates/scafra-storage",
+    "crates/scafra-grpc",
+    "crates/scafra-grpc-build",
     "crates/scafra-web",
     "crates/scafra-config",
+    "crates/scafra-config-aws",
+    "crates/scafra-config-azure",
+    "crates/scafra-config-google",
+    "crates/scafra-config-vault",
+    "crates/scafra-channels",
     "crates/scafra-cli",
+    "crates/scafra-notifications",
     "crates/scafra-build",
+    "crates/scafra-batch",
     "crates/scafra-bootui",
+    "crates/scafra-data",
+    "crates/scafra-data-seaorm",
+    "crates/scafra-openapi",
+    "crates/scafra-dev",
+    "crates/scafra-proxy",
+    "crates/scafra-redis",
+    "examples/minimal",
+    "examples/orders",
+    "tests/greeting-kit",
+    "tests/lifecycle",
+    "tests/showcase",
+    "tests/graph",
+    "tests/worker",
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "2.0.0-rc.4"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Scafra/Scafra"
-rust-version = "1.88"
+rust-version = "1.94"
 
 [workspace.dependencies]
 anyhow = "1"
 base64 = "0.22"
-axum = "0.8"
-jsonwebtoken = "9"
+axum = { version = "0.8", features = ["multipart", "ws"] }
+jsonwebtoken = { version = "9", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-serde_json = "1"
+# From here on, deeply nested JSON from a client cannot overflow the stack.
+serde_json = "1.0.157"
+toml = "0.9"
 clap = { version = "4.5", features = ["derive"] }
-scafra = { default-features = false, path = "crates/scafra", version = "0.1.0" }
-scafra-build = { path = "crates/scafra-build", version = "0.1.0" }
-scafra-bootui = { path = "crates/scafra-bootui", version = "0.1.0" }
-scafra-config = { default-features = false, path = "crates/scafra-config", version = "0.1.0" }
-scafra-core = { path = "crates/scafra-core", version = "0.1.0" }
-scafra-foundation = { path = "crates/scafra-foundation", version = "0.1.0" }
-scafra-macros = { path = "crates/scafra-macros", version = "0.1.0" }
-scafra-actuator = { path = "crates/scafra-actuator", version = "0.1.0" }
-scafra-scheduler = { path = "crates/scafra-scheduler", version = "0.1.0" }
-scafra-security = { default-features = false, path = "crates/scafra-security", version = "0.1.0" }
-scafra-web = { default-features = false, path = "crates/scafra-web", version = "0.1.0" }
+scafra = { default-features = false, path = "crates/scafra", version = "2.0.0-rc.4" }
+scafra-build = { path = "crates/scafra-build", version = "2.0.0-rc.4" }
+scafra-bootui = { path = "crates/scafra-bootui", version = "2.0.0-rc.4" }
+scafra-config = { default-features = false, path = "crates/scafra-config", version = "2.0.0-rc.4" }
+scafra-channels = { path = "crates/scafra-channels", version = "2.0.0-rc.4" }
+scafra-core = { path = "crates/scafra-core", version = "2.0.0-rc.4" }
+scafra-data = { path = "crates/scafra-data", version = "2.0.0-rc.4" }
+scafra-openapi = { path = "crates/scafra-openapi", version = "2.0.0-rc.4" }
+scafra-jobs = { path = "crates/scafra-jobs", version = "2.0.0-rc.4" }
+scafra-telemetry = { path = "crates/scafra-telemetry", version = "2.0.0-rc.4" }
+scafra-devui = { path = "crates/scafra-devui", version = "2.0.0-rc.4" }
+scafra-mcp = { path = "crates/scafra-mcp", version = "2.0.0-rc.4" }
+scafra-client = { path = "crates/scafra-client", version = "2.0.0-rc.4" }
+scafra-cache = { path = "crates/scafra-cache", version = "2.0.0-rc.4" }
+scafra-messaging = { path = "crates/scafra-messaging", version = "2.0.0-rc.4" }
+scafra-mail = { path = "crates/scafra-mail", version = "2.0.0-rc.4" }
+scafra-dev = { path = "crates/scafra-dev", version = "2.0.0-rc.4" }
+scafra-foundation = { path = "crates/scafra-foundation", version = "2.0.0-rc.4" }
+scafra-macros = { path = "crates/scafra-macros", version = "2.0.0-rc.4" }
+scafra-actuator = { path = "crates/scafra-actuator", version = "2.0.0-rc.4" }
+scafra-scheduler = { path = "crates/scafra-scheduler", version = "2.0.0-rc.4" }
+scafra-plan = { path = "crates/scafra-plan", version = "2.0.0-rc.4" }
+scafra-session = { path = "crates/scafra-session", version = "2.0.0-rc.4" }
+scafra-security = { default-features = false, path = "crates/scafra-security", version = "2.0.0-rc.4" }
+scafra-views = { path = "crates/scafra-views", version = "2.0.0-rc.4" }
+scafra-web = { default-features = false, path = "crates/scafra-web", version = "2.0.0-rc.4" }
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
@@ -51,14 +114,29 @@ proc-macro2 = "1"
 quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
+serde_path_to_error = "0.1"
+regex = "1.11"
+regex-syntax = "0.8"
+schemars = "1.2"
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
+rust_decimal = { version = "1", default-features = false, features = ["serde", "std"] }
+# `no_thp`: large pages would make a small application take 15 MB more.
+mimalloc = { version = "3.7.3", default-features = false, features = ["no_thp"] }
+uuid = { version = "1", features = ["serde"] }
+sqlparser = { version = "0.64", default-features = false, features = ["std"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["json", "migrate", "runtime-tokio", "tls-rustls"] }
+sea-orm = { version = "2", default-features = false }
+async-graphql = { version = "7.2.1", default-features = false }
+async-trait = "0.1"
 syn = { version = "2", features = ["full", "extra-traits"] }
+sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["timeout", "trace"] }
+tower-http = { version = "0.6", features = ["catch-panic", "compression-gzip", "cors", "timeout", "trace"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1

@@ -7,7 +7,7 @@ pub async fn database() -> Result<Database, std::io::Error> {
     Ok(Database)
 }
 
-#[service]
+#[service(keep)]
 pub struct Repository {
     database: Database,
 }

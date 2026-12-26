@@ -1,0 +1,25 @@
+[package]
+name = "office"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "The parts for companies: administration pages, flags, batches and language models"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["sqlite", "openapi", "actuator", "security", "jobs"] }
+scafra-admin = { path = "../../crates/scafra-admin" }
+scafra-ai = { path = "../../crates/scafra-ai", features = ["documents", "tools"] }
+scafra-batch = { path = "../../crates/scafra-batch" }
+scafra-client = { path = "../../crates/scafra-client" }
+scafra-flags = { path = "../../crates/scafra-flags", features = ["database"] }
+scafra-mcp = { path = "../../crates/scafra-mcp" }
+scafra-session = { path = "../../crates/scafra-session", features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "time"] }
+scafra = { path = "../../crates/scafra", features = ["test"] }

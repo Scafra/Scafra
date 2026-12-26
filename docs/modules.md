@@ -24,6 +24,13 @@ source, feature and runtime migration.
 | `jwks` | `jwt`, reqwest remote keys and issuer discovery | Other integrations |
 | `actuator` | `web`, health/live/ready/info/metrics and config adapter | Application security, JWT/JWKS |
 | `scheduler` | Scheduler and config adapter, Tokio | HTTP/Axum |
+| `worker` | Startup, hooks and shutdown without a web server. Included in `web` | HTTP |
+| `openapi` | `web`, OpenAPI 3.1 document and page | Data |
+| `postgres` | `worker`, SQLx, repositories, transactions, migrations | HTTP |
+| `uuid`, `chrono` | Column and schema types | |
+| `mimalloc` | A faster allocator for the whole program | |
+| `test` | `security`, `#[scafra::test]`. For `[dev-dependencies]` | |
+| `starter-api` | openapi, postgres, jwks, actuator | Scheduler, BootUI |
 | `bootui` | `security`, dashboard and config adapter | Actuator, scheduler, JWT/JWKS |
 | `standard` | web, security, jwt, jwks, actuator, scheduler | BootUI |
 

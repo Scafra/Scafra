@@ -1,0 +1,15 @@
+[package]
+name = "invoicing"
+description = "Turns hours into invoices"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+customers.workspace = true
+timesheets.workspace = true
+scafra = { workspace = true, features = ["chrono", "sqlite"] }
+serde.workspace = true
+
+[build-dependencies]
+scafra-build.workspace = true

@@ -5,7 +5,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use scafra_foundation::{Phase, PhaseMetadata};
+use scafra_plan::{Phase, PhaseMetadata};
 
 /// The immutable paths available to one build-time extension invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,11 +91,20 @@ impl Error for BuildExtensionError {}
 
 /// A rejected in-memory artifact path or artifact collision.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BuildOutputError {
     /// The artifact path is not a safe relative file path.
-    InvalidPath { path: PathBuf, reason: &'static str },
+    InvalidPath {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong with its name.
+        reason: &'static str,
+    },
     /// An artifact with the same relative path was already staged.
-    DuplicatePath { path: PathBuf },
+    DuplicatePath {
+        /// The file.
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for BuildOutputError {
@@ -197,29 +206,44 @@ impl BuildOutput {
 /// A failure produced while validating, executing, or committing a build
 /// extension pipeline.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum BuildPipelineError {
     /// An extension declared metadata for a phase owned by another crate.
-    InvalidPhase { metadata: PhaseMetadata },
+    InvalidPhase {
+        /// The extension.
+        metadata: PhaseMetadata,
+    },
     /// Two extensions declared the same complete deterministic ordering key.
     DuplicateMetadata {
+        /// The first of them.
         first: PhaseMetadata,
+        /// The second of them.
         duplicate: PhaseMetadata,
     },
     /// An extension returned its controlled failure message.
     ExtensionFailure {
+        /// The extension.
         metadata: PhaseMetadata,
+        /// What it said.
         error: BuildExtensionError,
     },
     /// An artifact path or artifact collision stopped the pipeline.
     OutputFailure {
+        /// The extension that wrote it, or `None` for Scafra.
         metadata: Option<PhaseMetadata>,
+        /// What was wrong with the file.
         error: BuildOutputError,
     },
     /// Discovery or graph rendering could not produce the standard artifact.
-    DiscoveryFailure { source: std::io::Error },
+    DiscoveryFailure {
+        /// What the system said.
+        source: std::io::Error,
+    },
     /// A staged artifact could not be committed to the build output directory.
     CommitFailure {
+        /// The file.
         path: PathBuf,
+        /// What the system said.
         source: std::io::Error,
     },
 }

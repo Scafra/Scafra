@@ -8,7 +8,8 @@ rust-version.workspace = true
 description = "Compile-time source discovery support for Scafra applications"
 
 [dependencies]
-scafra-core.workspace = true
-scafra-foundation.workspace = true
+scafra-plan.workspace = true
 proc-macro2 = { workspace = true, features = ["span-locations"] }
+quote.workspace = true
+semver = "1"
 syn.workspace = true

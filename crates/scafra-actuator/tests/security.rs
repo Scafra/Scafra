@@ -12,12 +12,14 @@ use std::sync::{
 use tower::ServiceExt;
 
 const TOKEN: &str = "actuator-auth-test-token";
-const ACTUATOR_PATHS: [&str; 12] = [
+const ACTUATOR_PATHS: [&str; 14] = [
     "/health",
     "/actuator/health",
     "/live",
     "/health/live",
     "/actuator/health/liveness",
+    "/health/started",
+    "/actuator/health/startup",
     "/ready",
     "/health/ready",
     "/actuator/health/readiness",

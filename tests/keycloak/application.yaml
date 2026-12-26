@@ -1,0 +1,13 @@
+security:
+  enabled: true
+  session:
+    enabled: true
+    login_path: /login/oidc
+oidc:
+  client_id: shop
+  client_secret: only-for-tests
+  address: http://shop.localhost
+  name_claim: preferred_username
+  dev_users:
+    ada: [clerk]
+    bob: []

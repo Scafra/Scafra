@@ -28,9 +28,11 @@ const ADMIN: RouteAuthorizationMetadata = RouteAuthorizationMetadata {
 fn guarded(metadata: RouteAuthorizationMetadata) -> Router {
     Router::new().route(
         "/protected/",
-        get(|| async { "admin data" }).layer(middleware::from_fn(move |request, next| {
-            authorize_route(request, next, metadata)
-        })),
+        get(|| async { "admin data" }).layer(middleware::from_fn(
+            move |request, next: middleware::Next| {
+                authorize_route(request, |request| next.run(request), metadata)
+            },
+        )),
     )
 }
 
@@ -311,14 +313,17 @@ async fn explicit_head_and_get_keep_independent_local_policies() {
     for public_get in [true, false] {
         let get_policy = if public_get { public } else { ADMIN };
         let head_policy = if public_get { ADMIN } else { public };
-        let methods =
-            get(|| async { "get" })
-                .layer(middleware::from_fn(move |request, next| {
-                    authorize_route(request, next, get_policy)
-                }))
-                .merge(head(|| async { "head" }).layer(middleware::from_fn(
-                    move |request, next| authorize_route(request, next, head_policy),
-                )));
+        let methods = get(|| async { "get" })
+            .layer(middleware::from_fn(
+                move |request, next: middleware::Next| {
+                    authorize_route(request, |request| next.run(request), get_policy)
+                },
+            ))
+            .merge(head(|| async { "head" }).layer(middleware::from_fn(
+                move |request, next: middleware::Next| {
+                    authorize_route(request, |request| next.run(request), head_policy)
+                },
+            )));
         // Both composition orders must preserve the selected method guard.
         let local = Router::new().route("/methods", methods);
         let nested_before =

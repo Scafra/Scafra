@@ -1,0 +1,30 @@
+error: `61 * * * *` is not a cron expression: Component error: Number out of bounds
+       write minute, hour, day, month and weekday, for example `cron = "0 3 * * *"` for every night at three
+         help: `scafra explain SCF0207` tells more
+ --> tests/ui-jobs/scheduled_mistakes.rs:3:20
+  |
+3 | #[scheduled(cron = "61 * * * *")]
+  |                    ^^^^^^^^^^^^
+
+error: `Europe/Kopenhagen` is not a time zone, such as `Europe/Copenhagen`
+         help: `scafra explain SCF0207` tells more
+ --> tests/ui-jobs/scheduled_mistakes.rs:6:44
+  |
+6 | #[scheduled(cron = "0 3 * * *", timezone = "Europe/Kopenhagen")]
+  |                                            ^^^^^^^^^^^^^^^^^^^
+
+error: a job needs one of `cron = "0 3 * * *"`, `every = "30s"` and `delay = "30s"`
+         help: `scafra explain SCF0207` tells more
+ --> tests/ui-jobs/scheduled_mistakes.rs:9:1
+  |
+9 | #[scheduled]
+  | ^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `scheduled` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: the shortest time is one second
+         help: `scafra explain SCF0207` tells more
+  --> tests/ui-jobs/scheduled_mistakes.rs:12:21
+   |
+12 | #[scheduled(every = "10ms")]
+   |                     ^^^^^^

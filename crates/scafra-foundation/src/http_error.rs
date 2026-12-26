@@ -13,17 +13,27 @@ use serde::{ser::SerializeStruct, Serialize, Serializer};
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HttpError {
+    /// 404
     NotFound,
+    /// 400, because a value breaks a rule.
     Validation,
     /// An intentionally public message. Never pass parser errors or secrets.
     PublicValidation(String),
+    /// 400, because the body is not JSON.
     InvalidJson,
+    /// 422, because the JSON has another shape than expected.
     InvalidJsonData,
+    /// 415
     UnsupportedMediaType,
+    /// 413
     PayloadTooLarge,
+    /// 401
     Unauthorized,
+    /// 403
     Forbidden,
+    /// 500. The reason is in the log only.
     Internal,
+    /// 408
     RequestTimeout,
 }
 
@@ -57,6 +67,14 @@ impl HttpError {
             Self::Forbidden => "forbidden",
             Self::Internal => "internal_error",
             Self::RequestTimeout => "request_timeout",
+        }
+    }
+
+    /// The same failure as problem details.
+    pub fn problem(&self) -> crate::ProblemDetails {
+        crate::ProblemDetails {
+            detail: Some(self.message().to_owned()),
+            ..crate::ProblemDetails::new(self.status(), self.code())
         }
     }
 

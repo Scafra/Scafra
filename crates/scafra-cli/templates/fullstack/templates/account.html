@@ -1,0 +1,27 @@
+{% extends "signed_in.html" %}
+{% block title %}Account{% endblock %}
+{% block main %}
+<h1>Account</h1>
+{% include "message.html" %}
+<p>{{ user.name }}, {{ user.email }}</p>
+<section class="card">
+<h2>Second factor</h2>
+{% if user.has_second_factor() %}
+<p>You sign in with your password and a code from your phone.</p>
+<p><a class="button" href="/account/second-factor/remove">Turn it off</a></p>
+{% else %}
+<p>With a code from your phone, nobody can sign in with your password alone.</p>
+<p><a class="button" href="/account/second-factor">Turn it on</a></p>
+{% endif %}
+</section>
+<form method="post" action="/account/password" class="card">
+<h2>Change the password</h2>
+<label for="old_password">Password now</label>
+<input id="old_password" type="password" autocomplete="current-password" required {{ form.blank_field("old_password") }}>
+{{ form.error_text("old_password") }}
+<label for="password">New password</label>
+<input id="password" type="password" autocomplete="new-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Change it</button>
+</form>
+{% endblock %}

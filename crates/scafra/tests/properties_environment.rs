@@ -223,7 +223,7 @@ fn properties_environment_child() {
                     if path == "mail.host" && source_kind == "environment")),
                 "invalid_typed_value" => {
                     let error = result.unwrap_err();
-                    assert!(matches!(error, ConfigError::Decode { .. }));
+                    assert!(matches!(error, ConfigError::Problems(_)), "{error:?}");
                     assert!(error.to_string().contains("mail.port"));
                     assert!(error.to_string().contains("environment"));
                     assert!(!error.to_string().contains("invalid-secret-sentinel"));

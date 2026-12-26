@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{% if title.is_empty() %}Nordhus: things for a Nordic home{% else %}{{ title }} · Nordhus{% endif %}{% endblock %}
+{% block question %}{{ question }}{% endblock %}
+{% block main %}
+{% if title.is_empty() %}
+<section class="hero">
+<h1>Few things, made to stay.</h1>
+<p>Stoneware, oak and wool from small workshops in the North. Free delivery from 500 kr.</p>
+</section>
+{% else %}
+<h1>{{ title }}</h1>
+{% endif %}
+{% if products.is_empty() %}
+<p>Nothing was found. Try a shorter word, or <a href="/">see everything</a>.</p>
+{% endif %}
+<ul class="shelf">
+{% for product in products %}
+<li class="tile">
+<img src="{{ product.picture() }}" alt="" width="400" height="400">
+<h2><a href="/products/{{ product.id }}">{{ product.name }}</a></h2>
+<p class="price">{% if product.stock == 0 %}<span class="gone">Sold out</span> {% endif %}{{ product.price() }}</p>
+</li>
+{% endfor %}
+</ul>
+{% endblock %}

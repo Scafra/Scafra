@@ -1,0 +1,6 @@
+error: an argument is a component, such as `Arc<Prices>`, or settings, such as `Settings<ShopSettings>`
+         help: `scafra explain SCF0205` tells more
+ --> tests/mistakes/on_start_with_a_reference.rs:4:23
+  |
+4 | async fn load(prices: &str) {}
+  |                       ^^^^

@@ -1,0 +1,6 @@
+error: expected attribute arguments in parentheses: #[roles(...)]
+         help: `scafra explain SCF0210` tells more
+ --> tests/mistakes/roles_without_a_name.rs:4:3
+  |
+4 | #[roles]
+  |   ^^^^^

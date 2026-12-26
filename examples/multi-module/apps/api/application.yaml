@@ -1,0 +1,13 @@
+scafra:
+  profiles:
+    active: dev # production: SCAFRA_PROFILE=production
+server:
+  port: 8080
+actuator:
+  endpoints: [health, live, ready]
+security:
+  enabled: true
+  # The description of the API is only there while you develop.
+  permit_all: [/health, /health/started, /live, /ready, /docs, /openapi.json]
+  basic:
+    username: office

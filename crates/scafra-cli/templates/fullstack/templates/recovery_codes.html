@@ -1,0 +1,13 @@
+{% extends "signed_in.html" %}
+{% block title %}Recovery codes{% endblock %}
+{% block main %}
+<h1>Recovery codes</h1>
+<section class="card">
+<p>The second factor is on. Keep these codes in a safe place. Each of them works
+once instead of your phone. You will not see them again.</p>
+<ul class="codes">
+{% for code in codes %}<li><code>{{ code }}</code></li>
+{% endfor %}</ul>
+<p><a class="button" href="/account">I have kept them</a></p>
+</section>
+{% endblock %}

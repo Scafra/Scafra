@@ -2,35 +2,52 @@ use crate::lifecycle::{LifecyclePhase, LifecycleState};
 use scafra_foundation::{Phase, PhaseMetadata, ShutdownPolicy, ShutdownReason};
 use std::{error::Error, fmt};
 
+/// When a component failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum GraphPhase {
+    /// Before anything was created.
     Validation,
+    /// While the component was created.
     Construction,
 }
 
 /// Framework-level errors that are independent of a transport adapter.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ScafraError {
+    /// Something was asked for at the wrong time.
     #[error("application lifecycle is invalid: cannot {action} while state is {state:?}")]
     InvalidLifecycle {
+        /// What was asked for.
         action: &'static str,
+        /// The state of the application.
         state: LifecycleState,
     },
 
+    /// A function that runs at the start or the stop failed.
     #[error("{phase:?} hook `{name}` failed: {message}")]
     Hook {
+        /// Whether it was the start or the stop.
         phase: LifecyclePhase,
+        /// The name of the function.
         name: &'static str,
+        /// What it said.
         message: String,
     },
 
+    /// A post processor refused a component.
     #[error("bean post-processor `{name}` failed during {phase}: {message}")]
     BeanPostProcessor {
+        /// The name of the component.
         name: &'static str,
+        /// Whether it was before or after the component was ready.
         phase: &'static str,
+        /// What it said.
         message: String,
     },
 
+    /// The start or the stop of the application failed.
     #[error(transparent)]
     Lifecycle(#[from] LifecycleError),
 }
@@ -92,21 +109,31 @@ impl fmt::Display for LifecycleFailure {
 
 /// A structured failure from application lifecycle coordination.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum LifecycleError {
+    /// The application did not start, and what was started is closed again.
     #[error("application startup failed: {original}; rollback failures: {rollback_failures:?}")]
     StartupFailure {
+        /// Why it was closed.
         reason: ShutdownReason,
+        /// What failed first.
         original: LifecycleFailure,
+        /// What also failed while it was closed.
         rollback_failures: Vec<LifecycleFailure>,
     },
 
+    /// The application did not stop as it should.
     #[error("application shutdown failed ({reason:?}): {failures:?}")]
     ShutdownFailure {
+        /// Why it was stopped.
         reason: ShutdownReason,
+        /// Whether it went on after a failure.
         policy: ShutdownPolicy,
+        /// What failed.
         failures: Vec<LifecycleFailure>,
     },
 
+    /// A function was registered for something else than it says.
     #[error(
         "invalid lifecycle metadata for `{}` at {}: expected startup participant `{}`",
         metadata.name(),
@@ -114,11 +141,15 @@ pub enum LifecycleError {
         expected_name
     )]
     InvalidMetadata {
+        /// What the function says about itself.
         metadata: PhaseMetadata,
+        /// When it was registered to run.
         expected_phase: Phase,
+        /// The name it was registered with.
         expected_name: &'static str,
     },
 
+    /// Two functions have the same name and run at the same time.
     #[error(
         "duplicate lifecycle metadata key (order {}, name `{}`, source `{}`) conflicts with source `{}`",
         first.order(),
@@ -127,7 +158,9 @@ pub enum LifecycleError {
         duplicate.source()
     )]
     DuplicateMetadata {
+        /// The first of them.
         first: PhaseMetadata,
+        /// The second of them.
         duplicate: PhaseMetadata,
     },
 }
@@ -208,39 +241,65 @@ impl ScafraError {
 
 /// A graph validation or provider-construction failure.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum GraphError {
+    /// Two providers make the same type.
     DuplicateOutput {
+        /// The type.
         output: &'static str,
+        /// The first provider.
         first_provider: &'static str,
+        /// Where the first provider is written.
         first_source: &'static str,
+        /// The second provider.
         second_provider: &'static str,
+        /// Where the second provider is written.
         second_source: &'static str,
     },
+    /// A dependency belongs to a component that does not exist.
     UnknownConsumer {
+        /// The component.
         consumer: &'static str,
+        /// What it wants.
         dependency: &'static str,
+        /// Where it is written.
         source: &'static str,
     },
+    /// Nothing makes a type that a component wants.
     MissingDependency {
+        /// The component.
         consumer: &'static str,
+        /// What it wants.
         dependency: &'static str,
+        /// Where the component is written.
         source: &'static str,
     },
+    /// Two components want to own a value that there is only one of.
     OwnedDependency {
+        /// The value.
         dependency: &'static str,
+        /// The first component.
         first_consumer: &'static str,
+        /// Where the first component is written.
         first_source: &'static str,
+        /// The second component.
         second_consumer: &'static str,
+        /// Where the second component is written.
         second_source: &'static str,
     },
+    /// Components need each other in a circle.
     Cycle {
+        /// The components, from the first and back to it.
         path: Vec<&'static str>,
+        /// Where each of them is written.
         sources: Vec<&'static str>,
     },
+    /// A provider returned an error.
     ProviderFailure(ProviderFailure),
 }
 
 impl GraphError {
+    /// The error of a provider, with where it is written.
     pub fn provider_failure(
         provider: &'static str,
         phase: GraphPhase,
@@ -367,6 +426,8 @@ pub struct ProviderFailure {
 }
 
 impl ProviderFailure {
+    /// Describes the failure without the text of the error, which can hold
+    /// secrets.
     pub fn new(
         provider: &'static str,
         phase: GraphPhase,
@@ -425,14 +486,17 @@ impl ProviderFailure {
         }
     }
 
+    /// The provider that failed.
     pub fn provider(&self) -> &'static str {
         self.provider
     }
 
+    /// When it failed.
     pub fn phase(&self) -> GraphPhase {
         self.phase
     }
 
+    /// Where the provider is written.
     pub fn source_location(&self) -> &'static str {
         self.source
     }

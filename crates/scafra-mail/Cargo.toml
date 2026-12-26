@@ -1,0 +1,27 @@
+[package]
+name = "scafra-mail"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Mail for Scafra applications, kept and shown while they are developed"
+
+[features]
+default = ["web"]
+# `?` turns a `MailError` into the answer of a route.
+web = ["scafra/web"]
+
+[dependencies]
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls", "ring", "webpki-roots"] }
+scafra = { workspace = true, features = ["worker"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "net", "io-util"] }
+
+[package.metadata.docs.rs]
+all-features = true

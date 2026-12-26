@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Nordhus{% endblock %}</title>
+<link rel="icon" href="{{ scafra::asset("icon.svg") }}">
+<link rel="stylesheet" href="{{ scafra::asset("shop.css") }}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<a class="brand" href="/">Nordhus</a>
+<nav aria-label="Categories">
+{% for category in crate::catalog::Category::ALL %}
+<a href="/categories/{{ category.key() }}">{{ category.title() }}</a>
+{% endfor %}
+</nav>
+<form class="search" action="/search" role="search">
+<input type="search" name="q" aria-label="Search for a product" placeholder="Search" value="{% block question %}{% endblock %}">
+</form>
+<a class="basket-link" href="/basket">Basket{% if frame.count > 0 %} <span class="count">{{ frame.count }}</span>{% endif %}</a>
+</header>
+<main id="main">
+{% if let Some(text) = frame.message.text() %}<p class="message" role="status">{{ text }}</p>{% endif %}
+{% block main %}{% endblock %}
+</main>
+<footer>
+<p>Nordhus is an example that comes with Scafra. Nothing here is for sale.</p>
+<a href="/staff">For the staff</a>
+</footer>
+</body>
+</html>

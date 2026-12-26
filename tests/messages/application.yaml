@@ -1,0 +1,4 @@
+messaging:
+  retry_delay_ms: 20
+  consumers:
+    count_orders: { concurrency: 2 }

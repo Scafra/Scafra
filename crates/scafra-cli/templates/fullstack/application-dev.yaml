@@ -1,0 +1,7 @@
+# Only for your own computer. Mail is not sent. You find it at /_scafra.
+app:
+  url: http://127.0.0.1:8080
+security:
+  session:
+    # Safari does not accept safe cookies from an address without HTTPS.
+    secure: false

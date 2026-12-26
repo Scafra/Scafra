@@ -95,7 +95,7 @@ pub fn external_client(
     }
 }
 
-#[service]
+#[service(keep)]
 pub struct ClientService {
     _client: ExternalClient,
 }

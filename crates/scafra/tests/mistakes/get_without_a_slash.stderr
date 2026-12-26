@@ -1,0 +1,6 @@
+error: a route path must start with '/', for example "/orders/{id}"
+         help: `scafra explain SCF0210` tells more
+ --> tests/mistakes/get_without_a_slash.rs:3:7
+  |
+3 | #[get("orders")]
+  |       ^^^^^^^^

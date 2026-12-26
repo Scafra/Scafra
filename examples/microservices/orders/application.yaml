@@ -1,0 +1,21 @@
+scafra:
+  profiles:
+    active: dev # production: SCAFRA_PROFILE=production
+server:
+  port: 8082
+actuator:
+  # A catalog that is down does not make this service unhealthy. Restarting it
+  # would not help.
+  endpoints: [health, live, ready]
+security:
+  # The callers send this token: SCAFRA_SECURITY_BEARER_TOKEN
+  enabled: true
+  # The description of the API is only there while you develop.
+  permit_all: [/health, /health/started, /live, /ready, /docs, /openapi.json]
+clients:
+  catalog:
+    timeout_ms: 2000
+    # A job asks again anyway, so a person does not wait for many tries.
+    retries: 1
+    # After five failures in a row, nobody asks for so long.
+    circuit_open_ms: 5000

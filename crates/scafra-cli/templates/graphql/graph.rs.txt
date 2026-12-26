@@ -1,0 +1,22 @@
+use async_graphql::{EmptyMutation, EmptySubscription, Object, Schema};
+use scafra::{prelude::*, Clock};
+use scafra_graphql::GraphQl;
+
+/// What can be asked. Each field of the struct is a component.
+#[service]
+pub struct Queries {
+    clock: Clock,
+}
+
+#[Object]
+impl Queries {
+    /// The time now, in milliseconds since 1970.
+    async fn now(&self) -> String {
+        self.clock.unix_millis().to_string()
+    }
+}
+
+#[provides]
+pub fn graphql(queries: Arc<Queries>) -> GraphQl {
+    GraphQl::new(Schema::build(queries, EmptyMutation, EmptySubscription))
+}

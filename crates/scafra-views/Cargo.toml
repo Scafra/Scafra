@@ -1,0 +1,19 @@
+[package]
+name = "scafra-views"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "HTML pages and forms for Scafra applications, with templates that the compiler checks"
+
+[dependencies]
+askama = { version = "0.16", default-features = false, features = ["std", "derive", "config", "urlencode"] }
+axum.workspace = true
+form_urlencoded = "1"
+scafra = { workspace = true, features = ["web"] }
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

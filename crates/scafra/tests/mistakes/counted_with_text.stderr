@@ -1,0 +1,13 @@
+error[E0277]: `std::string::String` cannot be a label of a measurement
+ --> tests/mistakes/counted_with_text.rs:5:15
+  |
+5 |     customer: String,
+  |               ^^^^^^ it can have any number of values
+  |
+  = help: the trait `LabelValue` is not implemented for `std::string::String`
+  = note: use `bool`, or an enum with `#[derive(Labels)]`; each new value of a label is a new series that is kept
+help: the trait `LabelValue` is implemented for `bool`
+ --> $WORKSPACE/crates/scafra-foundation/src/measure.rs
+  |
+  | impl LabelValue for bool {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^

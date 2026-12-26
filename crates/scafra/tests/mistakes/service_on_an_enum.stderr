@@ -1,0 +1,8 @@
+error: `#[service]` belongs on a struct; write a function with `#[provides]` to provide another type
+         help: `scafra explain SCF0201` tells more
+ --> tests/mistakes/service_on_an_enum.rs:4:1
+  |
+4 | / enum Prices {
+5 | |     Cheap,
+6 | | }
+  | |_^

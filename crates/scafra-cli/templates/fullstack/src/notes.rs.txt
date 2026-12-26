@@ -1,0 +1,123 @@
+//! An example of a page that changes without being loaded again. It works
+//! without JavaScript too.
+
+use askama::Template;
+use scafra::prelude::*;
+use scafra_views::{Htmx, Submitted, View};
+use serde::Deserialize;
+
+use crate::{accounts::User, pages::Message};
+
+#[derive(Debug, Clone, Entity)]
+#[entity(table = "notes")]
+pub struct Note {
+    #[id]
+    pub id: i64,
+    pub user_id: i64,
+    pub text: String,
+}
+
+/// Every question names the user, so that nobody gets the notes of another.
+#[repository]
+pub trait Notes: Crud<Note, i64> {
+    #[query("select * from notes where user_id = :user_id order by id desc limit 100")]
+    async fn of_user(&self, user_id: i64) -> Result<Vec<Note>, DataError>;
+
+    #[query("delete from notes where id = :id and user_id = :user_id")]
+    async fn remove(&self, id: i64, user_id: i64) -> Result<u64, DataError>;
+}
+
+#[derive(Default, Deserialize, Validate)]
+pub struct NewNote {
+    #[validate(length(min = 1, max = 500))]
+    text: String,
+}
+
+#[derive(Template)]
+#[template(path = "notes.html")]
+struct NotesPage {
+    name: String,
+    notes: Vec<Note>,
+    form: Submitted<NewNote>,
+    message: Message,
+}
+
+/// The part of the same page that HTMX replaces.
+#[derive(Template)]
+#[template(path = "notes.html", block = "notes")]
+struct NotesPart {
+    notes: Vec<Note>,
+    form: Submitted<NewNote>,
+}
+
+#[get("/")]
+async fn notes(
+    user: Scoped<User>,
+    notes: Arc<dyn Notes>,
+    message: Message,
+) -> Result<View<NotesPage>> {
+    let notes = notes.of_user(user.id).await?;
+    let (name, form) = (user.name.clone(), Submitted::empty());
+    Ok(View(NotesPage {
+        name,
+        notes,
+        form,
+        message,
+    }))
+}
+
+#[post("/notes")]
+async fn add(
+    user: Scoped<User>,
+    notes: Arc<dyn Notes>,
+    htmx: Htmx,
+    form: Submitted<NewNote>,
+) -> Result<Response> {
+    let form = match form.accept() {
+        Ok(new) => {
+            let (id, user_id) = (0, user.id);
+            let text = new.text;
+            notes.insert(Note { id, user_id, text }).await?;
+            if !htmx.wants_part() {
+                return Ok(htmx.redirect("/"));
+            }
+            Submitted::empty()
+        }
+        Err(form) => form,
+    };
+    let is_wrong = !form.errors().is_empty();
+    let notes = notes.of_user(user.id).await?;
+    if htmx.wants_part() {
+        let part = View(NotesPart { notes, form });
+        return Ok(if is_wrong {
+            part.invalid()
+        } else {
+            part.into_response()
+        });
+    }
+    let page = NotesPage {
+        name: user.name.clone(),
+        notes,
+        form,
+        message: Message::default(),
+    };
+    Ok(View(page).invalid())
+}
+
+#[post("/notes/{id}/remove")]
+async fn remove(
+    user: Scoped<User>,
+    notes: Arc<dyn Notes>,
+    htmx: Htmx,
+    Path(id): Path<i64>,
+) -> Result<Response> {
+    if notes.remove(id, user.id).await? == 0 {
+        return Err(AppError::NotFound);
+    }
+    if !htmx.wants_part() {
+        return Ok(htmx.redirect("/"));
+    }
+    let notes = notes.of_user(user.id).await?;
+    let form = Submitted::empty();
+    Ok(View(NotesPart { notes, form }).into_response())
+}

@@ -1,0 +1,16 @@
+[package]
+name = "invoicer"
+description = "The same modules in a terminal, without a web server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+customers.workspace = true
+database.workspace = true
+invoicing.workspace = true
+timesheets.workspace = true
+scafra = { workspace = true, features = ["worker"] }
+
+[build-dependencies]
+scafra-build.workspace = true

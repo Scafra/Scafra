@@ -1,0 +1,6 @@
+error: Validate can only be derived for a struct
+         help: `scafra explain SCF0221` tells more
+ --> tests/mistakes/validate_on_an_enum.rs:4:6
+  |
+4 | enum Size {
+  |      ^^^^

@@ -1,0 +1,28 @@
+[package]
+name = "messages"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Two services that talk through a broker. The code is the same for each of them"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[features]
+kafka = ["dep:scafra-messaging-kafka"]
+nats = ["dep:scafra-messaging-nats"]
+amqp = ["dep:scafra-messaging-amqp"]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["postgres", "actuator", "jobs", "jwt"] }
+scafra-messaging = { path = "../../crates/scafra-messaging", features = ["asyncapi", "outbox", "web"] }
+scafra-messaging-kafka = { path = "../../crates/scafra-messaging-kafka", optional = true }
+scafra-messaging-nats = { path = "../../crates/scafra-messaging-nats", optional = true }
+scafra-messaging-amqp = { path = "../../crates/scafra-messaging-amqp", optional = true }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["time"] }
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread"] }

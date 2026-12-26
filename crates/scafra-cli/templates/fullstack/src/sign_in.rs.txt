@@ -1,0 +1,357 @@
+//! The pages for people who are not signed in yet.
+
+use askama::Template;
+use scafra::{prelude::*, web::axum::response::Redirect};
+use scafra_session::{is_own_page, Session, Sessions};
+use scafra_views::{Submitted, View};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    accounts::{Accounts, CodeCheck, User},
+    pages::Message,
+};
+
+const WRONG_LOGIN: &str = "The mail address or the password is wrong.";
+const OLD_LINK: &str = "The link is too old, or it was used before.";
+
+// Registration
+
+#[derive(Deserialize, Validate)]
+pub struct NewAccount {
+    #[validate(length(min = 1, max = 100))]
+    name: String,
+    #[validate(email, length(max = 200))]
+    email: String,
+    password: String,
+}
+
+#[derive(Template)]
+#[template(path = "register.html")]
+struct RegisterPage {
+    form: Submitted<NewAccount>,
+}
+
+#[get("/register")]
+#[public]
+async fn register_page() -> View<RegisterPage> {
+    let form = Submitted::empty();
+    View(RegisterPage { form })
+}
+
+#[post("/register")]
+#[public]
+#[limits(rate = "10/1h")]
+async fn register(
+    accounts: Arc<Accounts>,
+    session: Session,
+    mut form: Submitted<NewAccount>,
+) -> Result<Response> {
+    let password = form.value().map(|new| new.password.as_str());
+    if let Some(problem) = password.and_then(|password| accounts.problem_with(password)) {
+        form = form.reject("password", &problem);
+    }
+    let new = match form.accept() {
+        Ok(new) => new,
+        Err(form) => return Ok(View(RegisterPage { form }).invalid()),
+    };
+    accounts
+        .register(&new.email, &new.name, &new.password)
+        .await?;
+    Message::tell(
+        &session,
+        "We have sent you a mail. Follow the link in it to go on.",
+    )?;
+    Ok(Redirect::to("/login").into_response())
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Confirmation {
+    password: String,
+}
+
+#[derive(Template)]
+#[template(path = "confirm.html")]
+struct ConfirmPage {
+    form: Submitted<Confirmation>,
+}
+
+/// The page asks for the password, see `Accounts::confirm`. Programs that look
+/// at the links in mail do not use up the link either.
+#[get("/confirm/{link}")]
+#[public]
+async fn confirm_page() -> View<ConfirmPage> {
+    let form = Submitted::empty();
+    View(ConfirmPage { form })
+}
+
+#[post("/confirm/{link}")]
+#[public]
+#[limits(rate = "10/1m")]
+async fn confirm(
+    Path(link): Path<String>,
+    accounts: Arc<Accounts>,
+    session: Session,
+    form: Submitted<Confirmation>,
+) -> Result<Response> {
+    let form = match form.accept() {
+        Ok(given) => match accounts.confirm(&link, &given.password).await? {
+            Some(user) => {
+                session.login(signed_in(&user))?;
+                Message::tell(&session, "Welcome. Your account is ready.")?;
+                return Ok(Redirect::to("/").into_response());
+            }
+            None => Submitted::empty().reject(
+                "password",
+                "The password is not the one from the registration, or the link is too old.",
+            ),
+        },
+        Err(form) => form,
+    };
+    Ok(View(ConfirmPage { form }).invalid())
+}
+
+// Login
+
+#[derive(Deserialize, Validate)]
+pub struct Login {
+    email: String,
+    password: String,
+    /// The page that the person wanted to see.
+    next: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginPage {
+    form: Submitted<Login>,
+    message: Message,
+}
+
+#[derive(Deserialize)]
+struct Next {
+    next: Option<String>,
+}
+
+#[get("/login")]
+#[public]
+async fn login_page(Query(Next { next }): Query<Next>, message: Message) -> View<LoginPage> {
+    let form = Submitted::with(next.map(|next| ("next", next)));
+    View(LoginPage { form, message })
+}
+
+/// Who has given the password, and still has to give a code.
+#[derive(Serialize, Deserialize)]
+struct Halfway {
+    user_id: i64,
+    next: Option<String>,
+    until: i64,
+}
+
+const HALFWAY: &str = "halfway";
+
+#[post("/login")]
+#[public]
+#[limits(rate = "10/1m")]
+async fn login(
+    accounts: Arc<Accounts>,
+    session: Session,
+    audit: Audit,
+    clock: Clock,
+    form: Submitted<Login>,
+) -> Result<Response> {
+    let user = match form.value() {
+        Some(login) => {
+            let user = accounts.recognise(&login.email, &login.password).await?;
+            if user.is_none() {
+                let event = AuditEvent::new("login_failed").user_name(&login.email);
+                audit.record(event).await;
+            }
+            user
+        }
+        None => None,
+    };
+    let Some(user) = user else {
+        let (form, message) = (form.reject("", WRONG_LOGIN), Message::default());
+        return Ok(View(LoginPage { form, message }).invalid());
+    };
+    let next = form.accept().ok().and_then(|login| login.next);
+    if user.has_second_factor() {
+        let halfway = Halfway {
+            user_id: user.id,
+            next,
+            until: clock.unix_millis() + 10 * 60 * 1000,
+        };
+        session.insert(HALFWAY, halfway)?;
+        return Ok(Redirect::to("/login/code").into_response());
+    }
+    session.login(signed_in(&user))?;
+    Ok(go_on(next))
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Code {
+    code: String,
+}
+
+#[derive(Template)]
+#[template(path = "code.html")]
+struct CodePage {
+    form: Submitted<Code>,
+}
+
+fn halfway(session: &Session, clock: &Clock) -> Option<Halfway> {
+    let halfway = session.get::<Halfway>(HALFWAY)?;
+    (halfway.until > clock.unix_millis()).then_some(halfway)
+}
+
+#[get("/login/code")]
+#[public]
+async fn code_page(session: Session, clock: Clock) -> Response {
+    if halfway(&session, &clock).is_none() {
+        return Redirect::to("/login").into_response();
+    }
+    let form = Submitted::empty();
+    View(CodePage { form }).into_response()
+}
+
+#[post("/login/code")]
+#[public]
+#[limits(rate = "10/1m")]
+async fn code(
+    accounts: Arc<Accounts>,
+    session: Session,
+    audit: Audit,
+    clock: Clock,
+    form: Submitted<Code>,
+) -> Result<Response> {
+    let Some(halfway) = halfway(&session, &clock) else {
+        return Ok(Redirect::to("/login").into_response());
+    };
+    let Some(user) = accounts.find(halfway.user_id).await? else {
+        return Ok(Redirect::to("/login").into_response());
+    };
+    let code = form.value().map_or("", |form| form.code.as_str());
+    let problem = match accounts.check_code(&user, code).await? {
+        CodeCheck::Right => {
+            session.remove(HALFWAY);
+            session.login(signed_in(&user))?;
+            return Ok(go_on(halfway.next));
+        }
+        CodeCheck::Wrong => "The code is wrong, or it was used before.",
+        CodeCheck::TooMany => "Too many tries. Wait a quarter of an hour.",
+    };
+    audit
+        .record(AuditEvent::new("code_failed").user_name(user.id.to_string()))
+        .await;
+    let form = Submitted::empty().reject("code", problem);
+    Ok(View(CodePage { form }).invalid())
+}
+
+#[post("/logout")]
+#[public]
+async fn logout(session: Session) -> Redirect {
+    session.logout();
+    Redirect::to("/login")
+}
+
+// A password that was forgotten
+
+#[derive(Deserialize, Validate)]
+pub struct Forgotten {
+    #[validate(email)]
+    email: String,
+}
+
+#[derive(Template)]
+#[template(path = "forgot.html")]
+struct ForgotPage {
+    form: Submitted<Forgotten>,
+}
+
+#[get("/password/forgot")]
+#[public]
+async fn forgot_page() -> View<ForgotPage> {
+    let form = Submitted::empty();
+    View(ForgotPage { form })
+}
+
+#[post("/password/forgot")]
+#[public]
+#[limits(rate = "10/1h")]
+async fn forgot(
+    accounts: Arc<Accounts>,
+    session: Session,
+    form: Submitted<Forgotten>,
+) -> Result<Response> {
+    let forgotten = match form.accept() {
+        Ok(forgotten) => forgotten,
+        Err(form) => return Ok(View(ForgotPage { form }).invalid()),
+    };
+    accounts.forgot_password(&forgotten.email).await?;
+    Message::tell(
+        &session,
+        "If the address has an account, we have sent a mail with a link to it.",
+    )?;
+    Ok(Redirect::to("/login").into_response())
+}
+
+#[derive(Deserialize, Validate)]
+pub struct NewPassword {
+    password: String,
+}
+
+#[derive(Template)]
+#[template(path = "reset.html")]
+struct ResetPage {
+    form: Submitted<NewPassword>,
+}
+
+#[get("/password/reset/{link}")]
+#[public]
+async fn reset_page() -> View<ResetPage> {
+    let form = Submitted::empty();
+    View(ResetPage { form })
+}
+
+#[post("/password/reset/{link}")]
+#[public]
+#[limits(rate = "10/1m")]
+async fn reset(
+    Path(link): Path<String>,
+    accounts: Arc<Accounts>,
+    session: Session,
+    sessions: Sessions,
+    form: Submitted<NewPassword>,
+) -> Result<Response> {
+    let new = match form.accept() {
+        Ok(new) => new,
+        Err(form) => return Ok(View(ResetPage { form }).invalid()),
+    };
+    if let Some(problem) = accounts.problem_with(&new.password) {
+        let form = Submitted::empty().reject("password", &problem);
+        return Ok(View(ResetPage { form }).invalid());
+    }
+    let Some(user) = accounts.reset_password(&link, &new.password).await? else {
+        let form = Submitted::empty().reject("", OLD_LINK);
+        return Ok(View(ResetPage { form }).invalid());
+    };
+    // Whoever knew the old password is signed out as well.
+    sessions.end_all(&user.id.to_string()).await?;
+    Message::tell(
+        &session,
+        "The password was changed. You can sign in with it now.",
+    )?;
+    Ok(Redirect::to("/login").into_response())
+}
+
+/// The name of a user in the session and in the audit log is the id, which
+/// never changes. Add roles here: `.with_roles(["admin"])`.
+fn signed_in(user: &User) -> CurrentUser {
+    CurrentUser::new(user.id.to_string())
+}
+
+/// To the page that the person asked for before the login.
+fn go_on(next: Option<String>) -> Response {
+    let next = next.filter(|next| is_own_page(next));
+    Redirect::to(next.as_deref().unwrap_or("/")).into_response()
+}

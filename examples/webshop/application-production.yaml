@@ -1,0 +1,15 @@
+# Set these in the environment:
+#   SCAFRA_SHOP_URL                   the address that people use
+#   SCAFRA_SHOP_FIRST_STAFF_EMAIL     only for the first start
+#   SCAFRA_SHOP_FIRST_STAFF_PASSWORD
+#   SCAFRA_DATA_URL                   such as sqlite:///data/shop.db
+#   SCAFRA_MAIL_URL                   such as smtp://user:password@mail.example.com:587
+#
+# The shop does not start before you have written a provider of payments. See
+# src/payments.rs.
+server:
+  host: 0.0.0.0
+logging:
+  format: json
+shutdown:
+  readiness_delay_seconds: 5

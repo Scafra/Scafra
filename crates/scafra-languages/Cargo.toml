@@ -1,0 +1,18 @@
+[package]
+name = "scafra-languages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Pages, mail and errors of Scafra applications in the language of the reader"
+
+[dependencies]
+fluent-bundle = "0.16"
+fluent-syntax = "0.12"
+scafra = { workspace = true, features = ["web"] }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+unic-langid = "0.9"

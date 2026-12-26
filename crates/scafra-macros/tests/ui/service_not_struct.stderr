@@ -1,4 +1,5 @@
-error: service can only be applied to a struct
+error: `#[service]` belongs on a struct; write a function with `#[provides]` to provide another type
+         help: `scafra explain SCF0201` tells more
  --> tests/ui/service_not_struct.rs:4:1
   |
 4 | / enum InvalidService {

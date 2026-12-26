@@ -1,8 +1,93 @@
 # Upgrading Scafra
 
+## From 0.1 to 2.0
+
+There is no 1.0. An application for 0.1 keeps working: everything it uses is
+still there. These steps move it to what 2.0 recommends. The example
+[`async-resource`](../examples/async-resource) was moved by following them.
+
+### 1. Let the command do its part
+
+```bash
+cargo install scafra-cli
+scafra upgrade --dry-run   # shows the changes
+scafra upgrade             # makes them
+```
+
+| From 0.1 | To 2.0 | Who does it |
+| --- | --- | --- |
+| Versions in `Cargo.toml`, and Rust 1.94 | The version of the command | `scafra upgrade` |
+| `#[bean]` | `#[provides]` | `scafra upgrade` |
+| `register_scheduled_task!` | `#[scheduled]` | `scafra upgrade`, when nothing else calls the function |
+| `scheduler:` in the configuration | `jobs:` | `scafra upgrade`, together with the tasks |
+| A struct that only wraps a type of another crate | Return that type from `#[provides]` | You. `scafra upgrade` lists them |
+| `register_health_check!` | `Extension::health_check`, where a check needs a component | You. The macro still works |
+| `scafra-bootui` | The feature `devui` | You. BootUI still works |
+
+`#[scheduled]` functions are async. A function that waits for a file or
+calculates for long now needs `tokio::task::spawn_blocking` for that part.
+`delay` counts from the end of a run to the next start, as before.
+
+### 2. Decide what clients see
+
+Errors are `application/problem+json`. `code` is kept, `message` is now
+`detail`, and `traceId` is new:
+
+```json
+{"type": "about:blank", "title": "Not Found", "status": 404, "code": "not_found", "traceId": "..."}
+```
+
+Clients that read `message` have to change. Until they have, set
+`server.error_format: legacy`. It stays in all of 2.x.
+
+### 3. Open the routes that are for everyone
+
+With security enabled, a route without a policy is closed. `scafra explain
+security` lists what each route asks for. Write `#[public]` on those that need
+no login.
+
+### 4. Look at these
+
+- An error from `validate()` of a settings type now names the whole key, such as
+  `mail.host` and not `host`.
+- A value of the wrong type is `ConfigError::Problems`, which lists all of them.
+  It was `ConfigError::Decode`.
+- `actuator.endpoints` is checked when the application starts, not when the
+  configuration is read. `/metrics` on the port of the application is open only
+  when security is off.
+- The Prometheus endpoint has real numbers. The placeholder metric is gone.
+- `shutdown.grace_period_seconds` covers the whole shutdown. A resource gets
+  what is left of it.
+- The text of an internal error is in the log at level `debug`. It was not
+  written before. Do not run production at `debug`.
+- `<application> migrate` starts the providers of further databases and of
+  libraries too, so it needs the same settings as the application.
+
+### 5. Check
+
+```bash
+cargo test
+scafra doctor
+```
+
+**Works as before**
+
+- `#[service]`, `#[bean]`, `#[controller]`, `#[routes]`, `#[scafra::main]` and
+  `config_loader`.
+- The order of configuration sources, names of variables and profiles.
+- A `build.rs` that calls `scafra_build::discover_graph`. It is no longer
+  needed by `#[scafra::main]`.
+
+**Now possible**
+
+Two types with one name in different modules, full paths in fields, traits as
+fields, and providers of types from other crates. See the [guide](guide.md).
+
+## Within 0.1
+
 Read the [compatibility policy](api-stability.md) and the release notes for both
-the old and target release. Current 0.1.0 is pre-1.0; stable candidates are not
-already covered by a shipped 1.0 guarantee. No deprecated API or compatibility
+the old and target release. 2.0.0-rc.4 has no
+stability guarantee yet. No deprecated API or compatibility
 shim is introduced by this guide.
 
 ## Pre-modular to modular capability selection

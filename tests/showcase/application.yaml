@@ -1,0 +1,11 @@
+actuator:
+  endpoints: ["*"]
+  security:
+    enabled: false
+security:
+  enabled: true
+  bearer_token: showcase
+server:
+  max_request_body_bytes: 1000
+  cors:
+    allowed_origins: ["https://shop.example.com"]

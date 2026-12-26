@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ product.name }} · Nordhus{% endblock %}
+{% block main %}
+<article class="product">
+<img src="{{ product.picture() }}" alt="" width="400" height="400">
+<div>
+<p class="quiet"><a href="/categories/{{ product.category.key() }}">{{ product.category.title() }}</a></p>
+<h1>{{ product.name }}</h1>
+<p>{{ product.description }}</p>
+<p class="price large">{{ product.price() }}</p>
+{% if product.stock == 0 %}
+<p class="gone">Sold out</p>
+{% else %}
+<form method="post" action="/basket/{{ product.id }}/add" class="buy">
+<label for="quantity">How many</label>
+<input id="quantity" name="quantity" type="number" min="1" max="20" value="1" required>
+<button>Put in the basket</button>
+</form>
+<p class="quiet">{% if product.stock < 6 %}Only {{ product.stock }} left. {% endif %}Sent within two days. The price is with VAT.</p>
+{% endif %}
+</div>
+</article>
+{% endblock %}

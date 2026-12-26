@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Register{% endblock %}
+{% block main %}
+<h1>Register</h1>
+<form method="post" action="/register" class="card">
+<label for="name">Name</label>
+<input id="name" autocomplete="name" required {{ form.field("name") }}>
+{{ form.error_text("name") }}
+<label for="email">Mail address</label>
+<input id="email" type="email" autocomplete="email" required {{ form.field("email") }}>
+{{ form.error_text("email") }}
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="new-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Register</button>
+</form>
+<p>Do you have an account? <a href="/login">Sign in</a></p>
+{% endblock %}

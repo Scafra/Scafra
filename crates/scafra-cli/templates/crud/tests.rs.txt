@@ -1,0 +1,87 @@
+use std::sync::Mutex;
+
+use scafra::{prelude::*, test::TestApp};
+
+use crate::tasks::{Task, TaskInput, Tasks};
+
+/// Keeps tasks in memory, so the tests need no database.
+#[derive(Default)]
+struct FakeTasks(Mutex<Vec<Task>>);
+
+fn fake_tasks() -> Arc<dyn Tasks> {
+    Arc::new(FakeTasks::default())
+}
+
+#[scafra::data::async_trait]
+impl Crud<Task, i64> for FakeTasks {
+    async fn insert(&self, mut task: Task) -> Result<Task, DataError> {
+        let mut tasks = self.0.lock().unwrap();
+        task.id = tasks.len() as i64 + 1;
+        tasks.push(task.clone());
+        Ok(task)
+    }
+
+    async fn find(&self, id: &i64) -> Result<Option<Task>, DataError> {
+        let tasks = self.0.lock().unwrap();
+        Ok(tasks.iter().find(|task| task.id == *id).cloned())
+    }
+
+    async fn update(&self, changed: &Task) -> Result<Task, DataError> {
+        let mut tasks = self.0.lock().unwrap();
+        let task = tasks.iter_mut().find(|task| task.id == changed.id);
+        *task.ok_or(DataError::NotFound)? = changed.clone();
+        Ok(changed.clone())
+    }
+
+    async fn delete(&self, id: &i64) -> Result<bool, DataError> {
+        let mut tasks = self.0.lock().unwrap();
+        let before = tasks.len();
+        tasks.retain(|task| task.id != *id);
+        Ok(tasks.len() < before)
+    }
+
+    async fn list(&self, page: Page) -> Result<Slice<Task>, DataError> {
+        Ok(Slice::from_rows(self.0.lock().unwrap().clone(), page))
+    }
+
+    async fn count(&self) -> Result<i64, DataError> {
+        Ok(self.0.lock().unwrap().len() as i64)
+    }
+}
+
+#[scafra::data::async_trait]
+impl Tasks for FakeTasks {
+    async fn finish_all(&self) -> Result<u64, DataError> {
+        let mut tasks = self.0.lock().unwrap();
+        tasks.iter_mut().for_each(|task| task.done = true);
+        Ok(tasks.len() as u64)
+    }
+}
+
+fn input(title: &str) -> TaskInput {
+    TaskInput {
+        title: title.to_owned(),
+        done: false,
+    }
+}
+
+#[scafra::test(replace(fake_tasks))]
+async fn a_task_is_added_and_found(app: TestApp) {
+    let ada = app.as_user("ada");
+    let added = ada.post("/tasks").json(&input("Write a test")).await;
+    let task: Task = added.assert_status(201).json();
+    let found: Task = ada.get(&format!("/tasks/{}", task.id)).await.json();
+    assert_eq!(found.title, "Write a test");
+    ada.get("/tasks/99").await.assert_status(404);
+}
+
+#[scafra::test(replace(fake_tasks))]
+async fn input_is_checked(app: TestApp) {
+    let response = app.as_user("ada").post("/tasks").json(&input("")).await;
+    assert!(response.assert_status(400).text().contains("title"));
+}
+
+#[scafra::test(replace(fake_tasks))]
+async fn strangers_are_stopped(app: TestApp) {
+    app.get("/tasks").await.assert_status(401);
+}

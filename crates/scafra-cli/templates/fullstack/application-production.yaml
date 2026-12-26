@@ -1,0 +1,11 @@
+# Startup stops until these are set in the environment:
+#   SCAFRA_APP_URL    the address that people use, for the links in mail
+#   SCAFRA_DATA_URL   such as sqlite:///data/app.db
+#   SCAFRA_MAIL_URL   such as smtp://user:password@mail.example.com:587
+#   SCAFRA_MAIL_FROM
+server:
+  host: 0.0.0.0
+logging:
+  format: json
+shutdown:
+  readiness_delay_seconds: 5

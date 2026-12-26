@@ -1,0 +1,2 @@
+# Fuzz seeds are exact bytes (multipart bodies need CRLF).
+fuzz/seeds/** -text

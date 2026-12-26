@@ -1,0 +1,18 @@
+# Every one has a reason, and `deny.toml` has the same ones where it finds them.
+[advisories]
+ignore = [
+    # Timing of private RSA keys. OpenID Connect only checks signatures here, with public keys.
+    "RUSTSEC-2023-0071",
+    # Reads YAML that the owner of the application wrote, never input from a client.
+    "RUSTSEC-2024-0449",
+    # Askama reads its own settings with it while an application is built.
+    "RUSTSEC-2026-0374",
+    # object_store reads the times of its settings with it.
+    "RUSTSEC-2026-0542",
+    # The type of dates that SQLx and the cron expressions have. Scafra moves when they do.
+    "RUSTSEC-2026-0543",
+    # The time zones for the cron expressions, together with chrono.
+    "RUSTSEC-2026-0555",
+    # Only builds for AVX-512 with a nightly compiler. NATS uses it to sign with a key of its own.
+    "RUSTSEC-2026-0620",
+]

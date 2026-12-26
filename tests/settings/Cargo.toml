@@ -1,0 +1,20 @@
+[package]
+name = "settings"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Settings from other places. Run by scripts/check-config-sources.sh"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["web"] }
+scafra-config-aws = { path = "../../crates/scafra-config-aws" }
+scafra-config-azure = { path = "../../crates/scafra-config-azure" }
+scafra-config-google = { path = "../../crates/scafra-config-google" }
+scafra-config-vault = { path = "../../crates/scafra-config-vault" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }

@@ -1,0 +1,26 @@
+[package]
+name = "bench-axum"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+mimalloc = { version = "3.7.3", default-features = false, features = ["no_thp"] }
+askama = "0.16"
+axum = "0.8"
+jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
+metrics = "0.24"
+metrics-exporter-prometheus = { version = "0.18", default-features = false }
+serde = { version = "1", features = ["derive"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "macros"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["catch-panic", "compression-br", "compression-gzip", "propagate-header", "request-id", "set-header", "timeout", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

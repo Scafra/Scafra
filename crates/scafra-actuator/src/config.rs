@@ -3,6 +3,7 @@ use std::fmt;
 
 /// Selects which built-in operational endpoint groups are installed.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum EndpointSelection {
     /// A YAML list such as `['health', 'info']`.
@@ -18,15 +19,61 @@ impl Default for EndpointSelection {
 }
 
 /// Controls which Scafra actuator endpoint groups are installed.
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ActuatorConfig {
-    /// Endpoint groups: `health`, `live`, `ready`, `info`, `metrics`, or `*` for all.
+    /// `health`, `live`, `ready`, `info`, `metrics`, reports such as
+    /// `components`, `conditions`, `configuration`, `startup`, `routes`, `loggers`,
+    /// `migrations` and `jobs`, or `*` for all.
     #[serde(default)]
     pub endpoints: EndpointSelection,
+    /// What `/health` checks.
     #[serde(default)]
     pub health: HealthConfig,
+    /// Who may use the endpoints.
     #[serde(default)]
     pub security: ActuatorSecurity,
+    /// Serves the endpoints on a port of their own, which can stay inside a
+    /// private network. Otherwise they are on the port of the application.
+    #[serde(default)]
+    pub port: Option<u16>,
+    /// The address for `port`. The one of the server unless you give another.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Users with this role can read the reports and use their actions on the
+    /// port of the application.
+    #[serde(default = "default_role")]
+    pub role: String,
+}
+
+fn default_role() -> String {
+    "admin".to_owned()
+}
+
+/// Reports that applications have when they use the part that makes them.
+const REPORTS: [&str; 9] = [
+    "startup",
+    "components",
+    "conditions",
+    "configuration",
+    "routes",
+    "loggers",
+    "migrations",
+    "jobs",
+    "caches",
+];
+
+impl Default for ActuatorConfig {
+    fn default() -> Self {
+        Self {
+            endpoints: EndpointSelection::default(),
+            health: HealthConfig::default(),
+            security: ActuatorSecurity::default(),
+            port: None,
+            host: None,
+            role: default_role(),
+        }
+    }
 }
 
 /// Controls how registered health checks are evaluated.
@@ -37,7 +84,9 @@ pub struct ActuatorConfig {
 /// [`crate::router`] reports `DOWN` for an unknown selection. Each selected
 /// check runs sequentially and receives its own timeout.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HealthConfig {
+    /// The names of the checks to run. Without any, all of them run.
     #[serde(default)]
     pub checks: Vec<String>,
     /// Maximum time allowed for each check, in milliseconds. Defaults to 1000;
@@ -71,9 +120,12 @@ impl HealthConfig {
 
 /// Optional bearer-token protection for actuator endpoints.
 #[derive(Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ActuatorSecurity {
+    /// Whether a caller must have the token.
     #[serde(default)]
     pub enabled: bool,
+    /// The token that a caller sends as `Authorization: Bearer`.
     #[serde(default, skip_serializing)]
     pub bearer_token: Option<String>,
 }
@@ -102,29 +154,54 @@ impl ActuatorConfig {
         {
             return Err(crate::HealthRegistryError::InvalidSecurityConfiguration);
         }
-        let known =
-            |name: &str| matches!(name, "*" | "health" | "live" | "ready" | "info" | "metrics");
+        // Extensions bring reports of their own, so the names themselves are
+        // checked when the application is put together.
+        let written = |name: &str| {
+            name == "*"
+                || !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_lowercase() || matches!(byte, b'-' | b'0'..=b'9'))
+        };
+        self.names_are(written)
+    }
+
+    /// Whether every selected endpoint exists. `reports` are the names that
+    /// the application adds.
+    pub(crate) fn validate_names(
+        &self,
+        reports: &[scafra_foundation::report::Report],
+    ) -> Result<(), crate::HealthRegistryError> {
+        self.names_are(|name| {
+            matches!(name, "*" | "health" | "live" | "ready" | "info" | "metrics")
+                || REPORTS.contains(&name)
+                || reports.iter().any(|report| report.name() == name)
+        })
+    }
+
+    fn names_are(&self, valid: impl Fn(&str) -> bool) -> Result<(), crate::HealthRegistryError> {
         let valid = match &self.endpoints {
-            EndpointSelection::Names(names) => names.iter().all(|name| known(name)),
+            EndpointSelection::Names(names) => names.iter().all(|name| valid(name)),
             EndpointSelection::Pattern(pattern) => {
-                pattern.is_empty() || pattern.split(',').all(|name| known(name.trim()))
+                pattern.is_empty() || pattern.split(',').all(|name| valid(name.trim()))
             }
         };
-        if !valid {
-            return Err(crate::HealthRegistryError::InvalidEndpointSelection);
+        if valid {
+            Ok(())
+        } else {
+            Err(crate::HealthRegistryError::InvalidEndpointSelection)
         }
-        Ok(())
     }
 
     /// Enables every actuator endpoint group.
     pub fn all() -> Self {
         Self {
             endpoints: EndpointSelection::Pattern("*".to_owned()),
-            health: HealthConfig::default(),
-            security: ActuatorSecurity::default(),
+            ..Self::default()
         }
     }
 
+    /// Whether this endpoint answers.
     pub fn is_enabled(&self, endpoint: &str) -> bool {
         match &self.endpoints {
             EndpointSelection::Names(names) => {

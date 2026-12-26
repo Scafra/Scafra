@@ -7,12 +7,26 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Shared logging, diagnostics, and cross-cutting foundations for Scafra"
 
+[features]
+# The time of the application, for programs with a Tokio runtime.
+clock = ["dep:tokio"]
+# Describes the configuration for editors.
+schema = ["dep:schemars"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
+scafra-plan.workspace = true
 inventory.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true }
 tracing.workspace = true
+tracing-log = "0.2"
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-serde_json = "1"
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[package.metadata.docs.rs]
+all-features = true

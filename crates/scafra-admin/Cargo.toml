@@ -1,0 +1,27 @@
+[package]
+name = "scafra-admin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Administration pages for the data and the jobs of Scafra applications"
+
+[features]
+default = []
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["scafra/sqlite"]
+
+[dependencies]
+askama = { version = "0.16", default-features = false, features = ["std", "derive", "config"] }
+form_urlencoded = "1"
+scafra = { workspace = true, features = ["data", "openapi", "security"] }
+scafra-session.workspace = true
+scafra-views.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

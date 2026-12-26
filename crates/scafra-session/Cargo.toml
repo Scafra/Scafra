@@ -1,0 +1,30 @@
+[package]
+name = "scafra-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Logins that a browser keeps, for Scafra applications"
+
+[features]
+default = []
+# Keeps sessions in the main database of the application, which selects the kind
+# of database.
+database = ["scafra/data"]
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["database", "scafra/sqlite"]
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+scafra = { workspace = true, features = ["security"] }
+scafra-security = { workspace = true, features = ["tokens"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

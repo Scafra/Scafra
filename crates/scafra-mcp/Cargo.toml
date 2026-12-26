@@ -1,0 +1,16 @@
+[package]
+name = "scafra-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Lets AI agents call chosen functions of a Scafra application, with the Model Context Protocol"
+
+[dependencies]
+base64.workspace = true
+scafra = { workspace = true, features = ["openapi", "security"] }
+scafra-macros.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true

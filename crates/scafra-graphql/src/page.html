@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GraphQL</title>
+<style>
+:root{color-scheme:light dark;font:15px/1.5 system-ui,sans-serif}
+body{max-width:70rem;margin:2rem auto;padding:0 1rem}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:1.5rem}
+textarea,pre{box-sizing:border-box;width:100%;font:13px/1.5 ui-monospace,monospace;padding:.75rem;border:1px solid #8886;border-radius:6px;background:transparent;color:inherit;margin:.25rem 0 1rem}
+pre{min-height:20rem;overflow:auto;white-space:pre-wrap}
+button{font:inherit;padding:.4rem 1.2rem}
+summary{cursor:pointer}
+li{font-family:ui-monospace,monospace;font-size:13px}
+</style>
+<h1>GraphQL</h1>
+<main>
+<form>
+<label>Query<textarea name="query" rows="14" spellcheck="false">{ __typename }</textarea></label>
+<label>Variables as JSON<textarea name="variables" rows="4" spellcheck="false">{}</textarea></label>
+<button>Send</button> <small>Ctrl+Enter</small>
+</form>
+<div><label for="answer">Answer</label><pre id="answer" aria-live="polite"></pre></div>
+</main>
+<h2>Schema</h2>
+<div id="schema"></div>
+<script>
+const form = document.forms[0], answer = document.getElementById("answer");
+const ask = async (query, variables) => {
+  const response = await fetch("/graphql", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ query, variables }),
+  });
+  return response.json();
+};
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const found = await ask(form.query.value, JSON.parse(form.variables.value || "{}"));
+    answer.textContent = JSON.stringify(found, null, 2);
+  } catch (error) { answer.textContent = String(error); }
+});
+form.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) form.requestSubmit();
+});
+const name = (type) => type.kind === "NON_NULL" ? `${name(type.ofType)}!`
+  : type.kind === "LIST" ? `[${name(type.ofType)}]` : type.name;
+const T = "kind name ofType { kind name ofType { kind name ofType { kind name } } }";
+ask(`{ __schema { types { name kind description
+  fields { name description args { name type { ${T} } } type { ${T} } }
+  inputFields { name type { ${T} } } enumValues { name } } } }`).then(({ data }) => {
+  const list = document.getElementById("schema");
+  if (!data) { list.textContent = "The schema cannot be read."; return; }
+  for (const type of data.__schema.types) {
+    if (type.name.startsWith("__") || type.kind === "SCALAR") continue;
+    const box = document.createElement("details"), title = document.createElement("summary");
+    title.textContent = `${type.name}${type.description ? `: ${type.description}` : ""}`;
+    const items = document.createElement("ul");
+    for (const field of type.fields || type.inputFields || type.enumValues || []) {
+      const item = document.createElement("li");
+      const args = (field.args || []).map((arg) => `${arg.name}: ${name(arg.type)}`).join(", ");
+      item.textContent = `${field.name}${args ? `(${args})` : ""}${field.type ? `: ${name(field.type)}` : ""}`
+        + (field.description ? `  ${field.description}` : "");
+      items.append(item);
+    }
+    box.append(title, items);
+    list.append(box);
+  }
+});
+</script>
+</html>

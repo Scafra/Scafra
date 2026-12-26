@@ -67,6 +67,20 @@ impl Errors {
     }
 }
 
+/// The captured log without the one line that is allowed to carry the private
+/// text of an internal error: a `DEBUG` event that operators switch on.
+fn logs_without_internal_detail(output: &LogWriter) -> String {
+    let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    logs.lines()
+        .filter(|line| {
+            let detail = line.contains("internal error detail");
+            assert!(!detail || line.contains(" DEBUG "), "{line}");
+            !detail
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn app(timeout: Option<Duration>) -> axum::Router {
     let _ = captured_logs();
     scafra::web::finish_managed_router(
@@ -263,7 +277,7 @@ async fn parser_stream_validation_and_internal_secrets_do_not_enter_bodies_or_lo
         }
     }
     .await;
-    let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+    let logs = logs_without_internal_detail(&output);
     assert!(
         logs.contains("request failed"),
         "capture must observe internal diagnostics"
@@ -510,7 +524,7 @@ mod security {
                 .is_empty());
         }
         .await;
-        let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        let logs = logs_without_internal_detail(&output);
         for secret in [
             SECRET,
             "password-sentinel",
@@ -588,7 +602,7 @@ mod security {
             .await;
         }
         .await;
-        let logs = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
+        let logs = logs_without_internal_detail(&output);
         for secret in [
             SECRET,
             token.as_str(),

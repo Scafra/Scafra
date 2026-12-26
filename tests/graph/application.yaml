@@ -1,0 +1,4 @@
+mail:
+  kind: console
+reports:
+  enabled: true

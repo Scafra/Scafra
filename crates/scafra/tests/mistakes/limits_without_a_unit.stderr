@@ -1,0 +1,6 @@
+error: write a time as `"2s"`
+         help: `scafra explain SCF0210` tells more
+ --> tests/mistakes/limits_without_a_unit.rs:4:20
+  |
+4 | #[limits(timeout = 5)]
+  |                    ^

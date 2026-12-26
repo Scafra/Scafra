@@ -1,0 +1,35 @@
+[package]
+name = "scafra-storage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Files on disk, in S3, Azure and Google Cloud with one API, for Scafra applications"
+
+[features]
+default = []
+# Amazon S3 and services with the same API.
+s3 = ["object_store/aws"]
+azure = ["object_store/azure"]
+gcs = ["object_store/gcp"]
+
+[dependencies]
+base64.workspace = true
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+hmac = "0.13"
+object_store = { version = "0.14.2", default-features = false, features = ["fs", "tokio"] }
+percent-encoding = "2"
+scafra = { workspace = true, features = ["security"] }
+scafra-security = { workspace = true, features = ["tokens"] }
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-util = { version = "0.7", features = ["io"] }
+tracing.workspace = true
+url = "2.5.9"
+
+[package.metadata.docs.rs]
+all-features = true

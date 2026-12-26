@@ -1,149 +1,120 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::{Child, Command},
-    thread,
-    time::{Duration, SystemTime},
-};
-
+pub use crate::context::{load_live, load_settings, GraphContext};
+#[cfg(feature = "web")]
+pub use crate::launch::launch;
+#[cfg(feature = "worker")]
+pub use crate::launch::{launch_worker, Kind};
+pub use crate::program::{Program, Route};
+pub use inventory;
+pub use regex;
 pub use scafra_foundation as foundation;
-#[cfg(any(feature = "web", feature = "scheduler"))]
+pub use serde;
+#[cfg(any(feature = "worker", feature = "scheduler"))]
 pub use tokio;
 pub use tracing;
 
-/// Runs the embedded debug supervisor used by ordinary `cargo run`.
-pub fn run_dev_supervisor(manifest_dir: &str, executable: PathBuf) -> i32 {
-    let environment = std::env::var_os("SCAFRA_DEV_POLL_INTERVAL_MS");
-    let poll_interval = match dev_poll_interval(environment.as_deref()) {
-        Ok(interval) => interval,
-        Err(message) => {
-            eprintln!("{message}");
-            return 1;
-        }
-    };
-    let root = Path::new(manifest_dir);
-    let mut snapshot = match dev_snapshot(root) {
-        Ok(snapshot) => snapshot,
+/// Calls the newest code of a function. The answer is in a box, because the new
+/// code can need more space than the old one.
+#[cfg(feature = "hotpatch")]
+pub fn replaceable<A, T, F>(
+    values: A,
+    call: F,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>
+where
+    F: FnMut(A) -> std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send>>,
+{
+    dioxus_devtools::subsecond::HotFn::current(call).call((values,))
+}
+
+/// The components that a test takes as arguments, by type and qualifier.
+#[derive(Default)]
+pub struct Wanted(Vec<std::any::TypeId>);
+
+impl Wanted {
+    pub fn add<T: 'static, Q: 'static>(&mut self) {
+        self.0.push(std::any::TypeId::of::<Offer<T, Q>>());
+    }
+
+    pub fn contains<T: 'static, Q: 'static>(&self) -> bool {
+        self.0.contains(&std::any::TypeId::of::<Offer<T, Q>>())
+    }
+}
+
+/// `Q` is the qualifier, or `()`.
+struct Offer<T, Q>(T, std::marker::PhantomData<fn() -> Q>);
+
+impl<T: Clone, Q> Clone for Offer<T, Q> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), std::marker::PhantomData)
+    }
+}
+
+/// The graph of a test leaves here what the test wants.
+pub fn offer<T: Clone + Send + Sync + 'static, Q: 'static>(context: &GraphContext, value: T) {
+    let offer: Offer<T, Q> = Offer(value, std::marker::PhantomData);
+    context.runtime().share(Some(offer));
+}
+
+/// The value belongs to the test from here on, so that the application is not
+/// kept in memory after it.
+#[cfg(feature = "test")]
+pub(crate) fn take<T: Clone + Send + Sync + 'static, Q: 'static>(
+    context: &GraphContext,
+) -> Option<T> {
+    let offer = context.runtime().get::<Option<Offer<T, Q>>>().flatten()?;
+    context.runtime().share(None::<Offer<T, Q>>);
+    Some(offer.0)
+}
+
+/// A constructed application that is not serving yet.
+#[cfg(feature = "web")]
+pub struct Booted<R> {
+    pub router: crate::web::FinalizedRouter,
+    pub hooks: scafra_core::LifecycleHooks,
+    pub resources: R,
+}
+
+/// Closes resources again when the routes cannot be put together.
+#[cfg(feature = "web")]
+pub async fn finish_boot<R: scafra_core::AsyncResourceSet>(
+    router: Result<crate::web::FinalizedRouter, crate::WebError>,
+    hooks: scafra_core::LifecycleHooks,
+    resources: R,
+    policy: crate::ShutdownPolicy,
+) -> Result<Booted<R>, crate::StartupError> {
+    match router {
+        Ok(router) => Ok(Booted {
+            router,
+            hooks,
+            resources,
+        }),
         Err(error) => {
-            eprintln!("Scafra dev reload could not watch the project: {error}");
-            return 1;
-        }
-    };
-    let mut child = match spawn_dev_child(&executable) {
-        Ok(child) => child,
-        Err(error) => {
-            eprintln!("Scafra dev reload could not start the application: {error}");
-            return 1;
-        }
-    };
-    println!("Scafra dev reload: watching src, Cargo.toml, Cargo.lock, and resources");
-
-    loop {
-        thread::sleep(poll_interval);
-        let current = match dev_snapshot(root) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                eprintln!("Scafra dev reload could not inspect the project: {error}");
-                continue;
+            if let Err(cleanup) = resources
+                .shutdown(crate::ShutdownReason::StartupFailure, policy)
+                .await
+            {
+                log_cleanup_failure(&crate::StartupError::from(cleanup));
             }
-        };
-        if current == snapshot {
-            if child.try_wait().ok().flatten().is_some() {
-                return 1;
-            }
-            continue;
-        }
-        snapshot = current;
-        println!("\nScafra dev reload: watched file changed, rebuilding and restarting...\n");
-        stop_dev_child(&mut child);
-        let status = Command::new("cargo")
-            .arg("build")
-            .current_dir(root)
-            .status();
-        if !matches!(status, Ok(status) if status.success()) {
-            eprintln!("Scafra dev reload: build failed; waiting for the next change");
-            continue;
-        }
-        child = match spawn_dev_child(&executable) {
-            Ok(child) => child,
-            Err(error) => {
-                eprintln!("Scafra dev reload could not restart the application: {error}");
-                return 1;
-            }
-        };
-    }
-}
-
-fn dev_poll_interval(value: Option<&std::ffi::OsStr>) -> Result<Duration, &'static str> {
-    let Some(value) = value else {
-        return Ok(Duration::from_millis(500));
-    };
-    let milliseconds = value
-        .to_str()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| (100..=60000).contains(value))
-        .ok_or(
-            "SCAFRA_DEV_POLL_INTERVAL_MS must be an integer between 100 and 60000 milliseconds",
-        )?;
-    Ok(Duration::from_millis(milliseconds))
-}
-
-fn spawn_dev_child(executable: &Path) -> std::io::Result<Child> {
-    Command::new(executable)
-        .env("SCAFRA_DEV_CHILD", "1")
-        .spawn()
-}
-
-fn stop_dev_child(child: &mut Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-fn dev_snapshot(root: &Path) -> std::io::Result<Vec<(PathBuf, Option<SystemTime>, u64)>> {
-    let mut files = Vec::new();
-    collect_dev_files(&root.join("src"), &mut files)?;
-    for name in ["Cargo.toml", "Cargo.lock"] {
-        let path = root.join(name);
-        if path.exists() {
-            let metadata = fs::metadata(&path)?;
-            files.push((path, metadata.modified().ok(), metadata.len()));
+            Err(error.into())
         }
     }
-    files.sort_by(|left, right| left.0.cmp(&right.0));
-    Ok(files)
 }
 
-fn collect_dev_files(
-    path: &Path,
-    files: &mut Vec<(PathBuf, Option<SystemTime>, u64)>,
-) -> std::io::Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path
-            .file_name()
-            .is_some_and(|name| name == "target" || name == ".git")
-        {
-            continue;
+/// What is behind an error, one line for each. It can hold secrets.
+#[allow(dead_code)]
+pub(crate) fn causes(error: &dyn std::error::Error) -> String {
+    let mut text = String::new();
+    let mut last = error.to_string();
+    let mut next = error.source();
+    while let Some(cause) = next {
+        let cause_text = cause.to_string();
+        if cause_text != last {
+            text.push_str("\n  because: ");
+            text.push_str(&cause_text);
         }
-        if entry.file_type()?.is_dir() {
-            collect_dev_files(&path, files)?;
-        } else if entry.file_type()?.is_file() && is_dev_file(&path) {
-            let metadata = fs::metadata(&path)?;
-            files.push((path, metadata.modified().ok(), metadata.len()));
-        }
+        last = cause_text;
+        next = cause.source();
     }
-    Ok(())
-}
-
-fn is_dev_file(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|extension| extension.to_str()),
-        Some("rs" | "yml" | "yaml" | "properties")
-    )
+    text
 }
 
 /// Logs a bounded startup failure for the generated application entry point.
@@ -153,7 +124,16 @@ fn is_dev_file(path: &Path) -> bool {
 pub fn log_startup_failure(error: &crate::StartupError) {
     // Configuration can fail before the tracing subscriber is initialized.
     // Only fixed hints are printed: arbitrary error payloads may hold secrets.
-    eprintln!("Scafra application_startup_failed ({})", error.kind());
+    eprintln!(
+        "Scafra application_startup_failed ({}). `scafra explain {}` tells more",
+        error.kind(),
+        error.code()
+    );
+    // The terminal of the developer is no log, and `scafra dev` and `cargo run`
+    // say that they are there.
+    if cfg!(debug_assertions) && std::env::var_os("SCAFRA_DEV_CHILD").is_some() {
+        eprintln!("{error}{}", causes(error));
+    }
     if let crate::StartupError::Config(config) = error {
         let namespace = match config {
             crate::ConfigError::InvalidValue { path, .. } => [
@@ -258,37 +238,5 @@ fn log_resource_cleanup_failures(failures: &[scafra_core::ProviderFailure]) {
             source = failure.source_location(),
             "application_resource_cleanup_failed"
         );
-    }
-}
-
-#[cfg(test)]
-mod dev_poll_tests {
-    use super::*;
-    use std::ffi::OsStr;
-
-    #[test]
-    fn development_polling_uses_validated_environment_or_default() {
-        assert_eq!(dev_poll_interval(None), Ok(Duration::from_millis(500)));
-        for milliseconds in [100, 750, 60000] {
-            assert_eq!(
-                dev_poll_interval(Some(OsStr::new(&milliseconds.to_string()))),
-                Ok(Duration::from_millis(milliseconds))
-            );
-        }
-        for invalid in [
-            "0",
-            "99",
-            "60001",
-            "-1",
-            "18446744073709551616",
-            "secret-value",
-        ] {
-            let error = dev_poll_interval(Some(OsStr::new(invalid))).unwrap_err();
-            assert_eq!(
-                error,
-                "SCAFRA_DEV_POLL_INTERVAL_MS must be an integer between 100 and 60000 milliseconds"
-            );
-            assert!(!error.contains("secret-value"));
-        }
     }
 }

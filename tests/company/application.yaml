@@ -1,0 +1,21 @@
+security:
+  enabled: true
+  session:
+    enabled: true
+    login_path: /login/ldap
+ldap:
+  attributes: [mail]
+  roles:
+    clerk: [Warehouse, "cn=sales, not here"]
+    admin: [Owners]
+  dev_users:
+    ada: [warehouse, owners]
+    "bo, (the *second)": [warehouse]
+    eve: []
+saml:
+  address: http://shop.localhost
+  roles:
+    clerk: [shop-staff]
+  dev_users:
+    ada: [shop-staff]
+    bob: [clerk]

@@ -53,7 +53,13 @@ async fn each_enabled_endpoint_group_installs_all_supported_aliases() {
     }
     for aliases in [
         &["/health", "/actuator/health"][..],
-        &["/live", "/health/live", "/actuator/health/liveness"][..],
+        &[
+            "/live",
+            "/health/live",
+            "/actuator/health/liveness",
+            "/health/started",
+            "/actuator/health/startup",
+        ][..],
         &["/ready", "/health/ready", "/actuator/health/readiness"][..],
         &["/info", "/actuator/info"][..],
         &["/metrics", "/actuator/metrics"][..],
@@ -92,6 +98,8 @@ async fn disabled_groups_are_absent_and_reserved_routes_match_enabled_groups() {
         ("/live", false),
         ("/health/live", false),
         ("/actuator/health/liveness", false),
+        ("/health/started", false),
+        ("/actuator/health/startup", false),
         ("/ready", false),
         ("/health/ready", false),
         ("/actuator/health/readiness", false),

@@ -122,7 +122,12 @@ fn internal_error_logs_do_not_expose_details() {
         .finish();
 
     tracing::subscriber::with_default(subscriber, || {
-        let _ = AppError::Internal("database password".to_owned()).into_response();
+        // Another test can use the same event for the first time right now,
+        // without a subscriber, and `tracing` remembers that until it is told.
+        for _ in 0..2 {
+            let _ = AppError::Internal("database password".to_owned()).into_response();
+            tracing::callsite::rebuild_interest_cache();
+        }
     });
 
     let logs = String::from_utf8(
