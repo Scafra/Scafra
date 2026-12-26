@@ -39,9 +39,6 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Check workspace
-        run: cargo check --workspace --all-features --locked
-
       - name: Run Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
@@ -83,7 +80,9 @@ jobs:
         env:
           SCAFRA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/scafra_test
           SCAFRA_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/test
-        run: cargo test -p scafra --features postgres,mysql,sqlite,chrono,jobs --test databases --locked -- --include-ignored
+        # MySQL and SQLite do not change with the version of PostgreSQL: they
+        # run with the newest only.
+        run: cargo test -p scafra --features postgres,mysql,sqlite,chrono,jobs --test databases --locked -- --include-ignored ${{ matrix.version != 18 && 'postgres::' || '' }}
 
   applications:
     name: Applications with containers
@@ -98,29 +97,13 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@nextest
-      - name: A shop, also as a release build
-        run: cargo test --manifest-path tests/shop/Cargo.toml --locked
-      - name: The same tests in a process each
+      # shop, portal, toolbox, office, company, guide, extensions, partners,
+      # operations and keycloak are tested by the coverage job, with the same
+      # commands. Here is what it does not do.
+      - name: The shop's tests in a process each
         run: cargo nextest run --manifest-path tests/shop/Cargo.toml --bins --locked
-      - name: Every extension
-        run: cargo test --manifest-path tests/extensions/Cargo.toml --locked
-      - name: Logins, rules, sockets and limits
-        run: cargo test --manifest-path tests/portal/Cargo.toml --locked
-      - name: Telemetry, reports, measurements and HTTPS
-        run: cargo test --manifest-path tests/operations/Cargo.toml --locked
-      - name: Login at Keycloak
-        run: cargo test --manifest-path tests/keycloak/Cargo.toml --locked
-      - name: Calls to other services, with failures
-        run: cargo test --manifest-path tests/partners/Cargo.toml --locked
-      - name: Files, keys, SeaORM, gRPC and channels
-        run: |
-          cargo test --manifest-path tests/toolbox/Cargo.toml --locked
-          cargo test --manifest-path tests/guide/Cargo.toml --locked
-          cargo test --manifest-path tests/memory/Cargo.toml --locked
-      - name: Administration pages, flags, language models, and an import that is killed
-        run: cargo test --manifest-path tests/office/Cargo.toml --locked
-      - name: Logins with LDAP and SAML
-        run: cargo test --manifest-path tests/company/Cargo.toml --locked
+      - name: Memory
+        run: cargo test --manifest-path tests/memory/Cargo.toml --locked
       - name: Search by meaning
         env:
           SCAFRA_DEV_POSTGRES_IMAGE: pgvector/pgvector:pg17

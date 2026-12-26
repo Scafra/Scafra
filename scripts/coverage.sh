@@ -23,7 +23,7 @@ cargo test --locked --all-features --tests -p scafra-core -p scafra-build -p sca
     -p scafra-security -p scafra-session -p scafra-keys -p scafra-security-oidc -p scafra-data -p scafra-web -p scafra
 cargo test --locked -p scafra --features postgres,mysql,sqlite,chrono,jobs --test databases --test tenants -- --include-ignored
 for app in "${apps[@]}"; do
-    cargo test --manifest-path "tests/$app/Cargo.toml"
+    cargo test --manifest-path "tests/$app/Cargo.toml" --locked
 done
 
 tools=$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin
