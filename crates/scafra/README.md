@@ -10,7 +10,7 @@ name in source code:
 
 ```toml
 [dependencies]
-scafra = { version = "0.1", default-features = false, features = ["web"] }
+scafra = { version = "2.0", default-features = false, features = ["web"] }
 ```
 
 ```rust
@@ -19,5 +19,19 @@ use scafra::prelude::*;
 
 Scafra is built on Axum, Tokio, Tower, Serde, and `tracing`. It provides typed
 component and route macros, configuration loading, application startup, and
-optional operational features. See the [repository README](https://github.com/Scafra/Scafra)
-for examples, supported behavior, and current limitations.
+optional operational features. See the
+[repository README](https://github.com/Scafra/Scafra) for examples, supported
+behavior, and current limitations.
+
+The command `scafra` makes new projects with these dependencies:
+
+```bash
+cargo install scafra-cli
+scafra new shop
+```
+
+## Links
+
+- [API documentation](https://docs.rs/scafra)
+- [The guide](https://github.com/Scafra/Scafra/blob/main/docs/guide.md)
+- [Repository](https://github.com/Scafra/Scafra)

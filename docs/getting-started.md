@@ -6,12 +6,29 @@ no Docker are needed.
 
 ## Install the command
 
-From the folder with the source of Scafra:
+The command `scafra` is the package `scafra-cli` on crates.io:
 
 ```bash
-cargo install --path crates/scafra-cli
+cargo install scafra-cli
 scafra doctor        # checks the tools, and says how to fix what is missing
 ```
+
+A finished command, without building it, comes from the
+[GitHub release](https://github.com/Scafra/Scafra/releases/latest). On Linux and
+macOS this downloads it, checks its sum and puts it in `~/.scafra/bin`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Scafra/Scafra/main/scripts/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Scafra/Scafra/main/scripts/install.ps1 | iex
+```
+
+The applications it makes depend on the Scafra crates on crates.io, so you do not
+need the source of Scafra.
 
 ## Make an application
 

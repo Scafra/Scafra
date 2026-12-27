@@ -9,8 +9,14 @@ from](configuration.md) for files, profiles and the environment.
 
 Use `ConfigLoader::load_validated::<ScafraConfig>()`. The standard runner does
 this before building application resources or binding its listener. Values are
-resolved once at startup; changing a file or environment value requires a
-restart, without recompilation. This is not a live configuration service.
+resolved at startup, and most of them stay as they are until the application is
+started again; no recompilation is needed. Two kinds change while it runs:
+`logging.level` and the sections that components read as `LiveSettings<T>`.
+They are read again every `configuration.reload_seconds` (`0`, the default, is
+never) or when an operator asks at `POST /actuator/configuration/reload`. A
+wrong value changes nothing, and other changed values are only reported as
+needing a restart. See
+[settings that change while the application runs](guide.md#settings-that-change-while-the-application-runs).
 
 For every ordinary runtime property below, supported sources are **YAML, YML,
 properties, profile files, environment and programmatic overrides**. Precedence

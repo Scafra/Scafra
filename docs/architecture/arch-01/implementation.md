@@ -290,7 +290,7 @@ The final repeated workspace checks ran after source hardening. Targeted verifie
 - [crates/scafra-foundation/src/lib.rs](../../../crates/scafra-foundation/src/lib.rs)
 - [crates/scafra-macros/src/controller.rs](../../../crates/scafra-macros/src/controller.rs)
 - [crates/scafra-macros/src/lib.rs](../../../crates/scafra-macros/src/lib.rs)
-- [crates/scafra-macros/src/main.rs](../../../crates/scafra-macros/src/main.rs)
+- [crates/scafra-macros/src/main_macro.rs](../../../crates/scafra-macros/src/main_macro.rs)
 - [crates/scafra-macros/src/routes.rs](../../../crates/scafra-macros/src/routes.rs)
 - [crates/scafra-security/Cargo.toml](../../../crates/scafra-security/Cargo.toml)
 - [crates/scafra-security/src/authentication.rs](../../../crates/scafra-security/src/authentication.rs)

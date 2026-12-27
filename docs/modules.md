@@ -5,11 +5,10 @@ boundaries: foundation supplies a dependency-neutral payload/status mapping;
 web, security and actuator adapt it to Axum independently.
 
 Scafra uses one workspace, independently published Cargo crates, and explicit
-facade features. Default features are empty. These APIs are implemented at the
-current workspace version `0.1.0`; the architecture targets 1.0 without claiming
-that 1.0 has been published.
+facade features. Default features are empty. These APIs are released in 2.0.0
+on crates.io.
 
-See the [API compatibility policy](api-stability.md) for the proposed 1.0
+See the [API compatibility policy](api-stability.md) for the proposed
 stability classification and [upgrade procedure](upgrading.md) for coordinated
 source, feature and runtime migration.
 
@@ -44,7 +43,7 @@ cost compilation time and are not application runtime services.
 ```toml
 # Minimal REST API
 [dependencies]
-scafra = { version = "0.1", default-features = false, features = ["web"] }
+scafra = { version = "2.0", default-features = false, features = ["web"] }
 ```
 
 For a protected API replace `web` with `security` (Basic/static bearer), `jwt`
@@ -209,8 +208,9 @@ Dashboard snapshots remain an explicit allow-list of server/profile data.
 
 ## API migration from the previous facade
 
-- Replace bare `scafra = "0.1"` with explicit features. `standard` retains the
-  previously available runtime capability set. Add `bootui` for the dashboard.
+- Replace a bare 0.1 dependency (`scafra = "0.1"`) with `scafra = "2.0"` and
+  explicit features. `standard` retains the previously available runtime
+  capability set. Add `bootui` for the dashboard.
 - Integration fields on `ScafraConfig`, module payload variants on `StartupError`,
   root/prelude exports, and HTTP `scafra::Result` are feature-dependent. Update
   struct literals and exhaustive matches to match the application's selection.
@@ -253,13 +253,13 @@ python3 scripts/arch103-package-check.py /var/tmp/scafra-packages-NEW --offline
 Each consumer resolves independently outside the workspace. Tests cover normal
 package absence, real loopback JSON/auth/readiness, SIGTERM, resource cleanup,
 HTTP-free scheduler drain, missing features and Cargo feature union. CI retains
-workspace checks and runs the isolated MSRV matrix. The declared MSRV is Rust 1.88 (verified with 1.88.0 against the retained
-lockfile). The earlier 1.99.1 declaration predated #103; historical 1.82 source
-compatibility requires an independently downresolved lock and is not the current
-dependency support contract. Verified target policy is Linux x86_64; additional targets require their
-own checks before a support claim. Package staging verifies normalized archives
-against a local directory registry source. Actual crates.io propagation and
-credentials remain release operations, not something this task performs.
+workspace checks and runs the isolated MSRV matrix. The declared MSRV is Rust
+1.94 (`rust-version` in the root `Cargo.toml`, verified with 1.94.0 against the
+retained lockfile). The policy's verified target is Linux x86_64; CI also runs
+the whole suite on Linux ARM64, macOS (Intel) and Windows, see
+[API stability](api-stability.md#msrv-and-targets). Package staging verifies
+normalized archives against a local directory registry source; publishing to
+crates.io is described in [publishing](publishing.md).
 
 See [implementation results](architecture/arch-01/implementation.md) for exact
 commands, measurements, acceptance status and remaining verification limits.
