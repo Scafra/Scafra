@@ -4,7 +4,9 @@ use std::{collections::HashSet, error::Error, fmt, future::Future};
 /// A legacy health check registered for every compatibility router in this
 /// process. Prefer [`HealthRegistry::register`] for application-owned checks.
 pub struct HealthCheckRegistration {
+    /// The name in the answer of `/health`.
     pub name: &'static str,
+    /// Finds out whether it works.
     pub check: fn() -> HealthCheckFuture,
 }
 
@@ -171,6 +173,7 @@ impl HealthRegistry {
 
 /// An invalid application-scoped health registry or selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum HealthRegistryError {
     /// Endpoint selection contains an unsupported group name.
     InvalidEndpointSelection,
@@ -185,13 +188,18 @@ pub enum HealthRegistryError {
     /// A configured selection contains names absent from this registry.
     /// Unknown names identify the invalid `actuator.health.checks` entries.
     /// Actuator HTTP responses never include this error or configured names.
-    UnknownConfiguredChecks { count: usize, names: Vec<String> },
+    UnknownConfiguredChecks {
+        /// How many names are used twice.
+        count: usize,
+        /// The names that are used twice.
+        names: Vec<String>,
+    },
 }
 
 impl fmt::Display for HealthRegistryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidEndpointSelection => formatter.write_str("actuator.endpoints must contain only health, live, ready, info, metrics, or *"),
+            Self::InvalidEndpointSelection => formatter.write_str("actuator.endpoints must contain only health, live, ready, info, metrics, components, conditions, configuration, startup, routes, loggers, migrations, jobs, caches, the name of a report from an extension, or *"),
             Self::InvalidSecurityConfiguration => formatter.write_str("actuator.security.bearer_token must be nonblank when protection is enabled"),
             Self::InvalidTimeout => formatter.write_str("actuator.health.check_timeout_ms must be between 1 and 300000 milliseconds"),
             Self::EmptyCheckName => formatter.write_str("health check names cannot be empty"),

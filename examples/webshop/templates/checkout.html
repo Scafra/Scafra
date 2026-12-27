@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Checkout · Nordhus{% endblock %}
+{% block main %}
+<h1>Checkout</h1>
+<div class="checkout">
+<form method="post" action="/checkout">
+<input type="hidden" name="total_cents" value="{{ bill.total_cents }}">
+<label for="name">Name</label>
+<input id="name" autocomplete="name" required {{ form.field("name") }}>
+{{ form.error_text("name") }}
+<label for="email">Mail address</label>
+<input id="email" type="email" autocomplete="email" required {{ form.field("email") }}>
+{{ form.error_text("email") }}
+<label for="address">Street and number</label>
+<input id="address" autocomplete="street-address" required {{ form.field("address") }}>
+{{ form.error_text("address") }}
+<div class="pair">
+<div>
+<label for="postcode">Postcode</label>
+<input id="postcode" autocomplete="postal-code" required {{ form.field("postcode") }}>
+{{ form.error_text("postcode") }}
+</div>
+<div>
+<label for="city">City</label>
+<input id="city" autocomplete="address-level2" required {{ form.field("city") }}>
+{{ form.error_text("city") }}
+</div>
+</div>
+<button>Order and pay {{ bill.total() }}</button>
+</form>
+<aside aria-label="Your order">
+<ul class="short">
+{% for line in bill.lines %}
+<li><span>{{ line.quantity }} × {{ line.product.name }}</span><span>{{ line.price() }}</span></li>
+{% endfor %}
+</ul>
+{% include "sums.html" %}
+</aside>
+</div>
+{% endblock %}

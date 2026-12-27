@@ -1,0 +1,12 @@
+[package]
+name = "example"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+__NAME__ = { path = ".." }
+scafra = { workspace = true, features = ["actuator", "devui"] }
+
+[dev-dependencies]
+scafra = { workspace = true, features = ["test"] }

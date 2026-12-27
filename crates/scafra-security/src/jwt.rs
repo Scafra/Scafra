@@ -1,75 +1,180 @@
 //! JWT signature, standard claim, role, and scope validation.
 
-use crate::{authentication::Principal, config::SecurityConfig, jwks::JwksCache};
-use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
+use std::{collections::HashSet, sync::Arc};
+
+#[cfg(feature = "jwks")]
+use crate::remembered::SignedBy;
+use crate::{
+    authentication::Principal, config::JwtConfig, jwks::JwksCache, remembered::Remembered,
+};
+use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+use serde::Deserialize;
 use serde_json::Value;
 
-pub(super) async fn validate_jwt(
-    security: &SecurityConfig,
-    _jwks_cache: &JwksCache,
-    token: &str,
-) -> Option<Principal> {
-    let config = &security.jwt;
-    crate::config::validate_jwt_config(config).ok()?;
-    let header = decode_header(token).ok()?;
-    #[cfg(not(feature = "jwks"))]
-    let key = {
-        let secret = config.secret.as_deref()?;
-        if header.alg != Algorithm::HS256 {
-            return None;
-        }
-        DecodingKey::from_secret(secret.as_bytes())
-    };
-    #[cfg(feature = "jwks")]
-    let key = if let Some(secret) = config.secret.as_deref() {
-        if header.alg != Algorithm::HS256 {
-            return None;
-        }
-        DecodingKey::from_secret(secret.as_bytes())
-    } else {
-        {
-            // Remote JWKS validation has a deliberately fixed RSA algorithm set.
-            // Never pass a token-selected algorithm through without this check.
-            if !matches!(
-                header.alg,
-                Algorithm::RS256 | Algorithm::RS384 | Algorithm::RS512
-            ) {
-                return None;
-            }
-            let kid = header.kid.as_deref()?;
-            let key = crate::jwks::get_key(_jwks_cache, config, kid).await?;
-            if key.kty != "RSA"
-                || key
-                    .alg
-                    .as_deref()
-                    .is_some_and(|algorithm| algorithm != algorithm_name(header.alg))
-                || key
-                    .public_key_use
-                    .as_deref()
-                    .is_some_and(|key_use| key_use != "sig")
-                || key.key_ops.as_ref().is_some_and(|operations| {
-                    !operations.iter().any(|operation| operation == "verify")
-                })
-            {
-                return None;
-            }
-            let (n, e) = (key.n.as_deref()?, key.e.as_deref()?);
-            DecodingKey::from_rsa_components(n, e).ok()?
-        }
-    };
+/// What is made once, because every request with a token needs it.
+pub(super) struct Tokens {
+    secret: Option<SharedSecret>,
+    remembered: Remembered,
+}
 
-    let mut validation = Validation::new(header.alg);
+impl Tokens {
+    pub(super) fn new(config: &JwtConfig) -> Self {
+        let places = if config.enabled { config.remember } else { 0 };
+        Self {
+            secret: SharedSecret::new(config),
+            remembered: Remembered::new(places),
+        }
+    }
+}
+
+/// Checks tokens that are signed with the secret of the application.
+struct SharedSecret {
+    key: DecodingKey,
+    validation: Validation,
+}
+
+impl SharedSecret {
+    fn new(config: &JwtConfig) -> Option<Self> {
+        let secret = config.secret.as_deref()?;
+        Some(Self {
+            key: DecodingKey::from_secret(secret.as_bytes()),
+            validation: validation(config, Algorithm::HS256),
+        })
+    }
+
+    fn check(&self, token: &str) -> Option<(Principal, u64)> {
+        principal(token, &self.key, &self.validation)
+    }
+}
+
+/// The algorithm in the header of a token must be this one.
+fn validation(config: &JwtConfig, algorithm: Algorithm) -> Validation {
+    let mut validation = Validation::new(algorithm);
     validation.leeway = config.leeway_seconds;
-    validation.set_required_spec_claims(&["exp"]);
     validation.validate_nbf = true;
+    // `jsonwebtoken` compares a claim that is there. A token that does not say
+    // who it is from, or for whom, has to be refused as well.
+    let mut required = vec!["exp"];
     if let Some(issuer) = config.issuer_uri.as_deref() {
         validation.set_issuer(&[issuer]);
+        required.push("iss");
     }
     if !config.audiences.is_empty() {
         validation.set_audience(&config.audiences);
+        required.push("aud");
     }
-    let data = decode::<Value>(token, &key, &validation).ok()?;
-    Some(principal_from_claims(&data.claims))
+    validation.set_required_spec_claims(&required);
+    validation
+}
+
+/// Who the token is for, and until when it is good.
+fn principal(token: &str, key: &DecodingKey, validation: &Validation) -> Option<(Principal, u64)> {
+    let data = decode::<Claims>(token, key, validation).ok()?;
+    // `jsonwebtoken` passes over a time that it cannot read.
+    if !matches!(data.claims.nbf, Value::Null | Value::Number(_)) {
+        return None;
+    }
+    // It is a second earlier than `jsonwebtoken`, which rounds. One that cannot
+    // be read is not remembered.
+    let ends = data.claims.exp.as_u64().unwrap_or_default();
+    let good_until = match ends {
+        0 => 0,
+        ends => ends.saturating_add(validation.leeway).saturating_sub(1),
+    };
+    Some((principal_from_claims(data.claims), good_until))
+}
+
+pub(super) async fn validate_jwt(
+    _config: &JwtConfig,
+    tokens: &Tokens,
+    _jwks_cache: &JwksCache,
+    token: &str,
+) -> Option<Arc<Principal>> {
+    let fingerprint = tokens.remembered.fingerprint(token);
+    let known = fingerprint.and_then(|fingerprint| tokens.remembered.find(&fingerprint));
+    if let Some(secret) = &tokens.secret {
+        if let Some(known) = known {
+            return Some(known.principal);
+        }
+        let (principal, good_until) = secret.check(token)?;
+        let principal = Arc::new(principal);
+        if let Some(fingerprint) = fingerprint {
+            let remembered = &tokens.remembered;
+            remembered.keep(fingerprint, good_until, &principal, None);
+        }
+        return Some(principal);
+    }
+    #[cfg(feature = "jwks")]
+    return Box::pin(async move {
+        if let Some(known) = known {
+            let signed_by = known.signed_by.as_ref()?;
+            // The provider may have withdrawn the key since then.
+            let key = crate::jwks::get_key(_jwks_cache, _config, &signed_by.kid).await?;
+            if signature_key(&key, None).as_ref() == Some(&**signed_by) {
+                return Some(known.principal);
+            }
+        }
+        let (principal, good_until, signed_by) =
+            validate_remote(_config, _jwks_cache, token).await?;
+        let principal = Arc::new(principal);
+        if let Some(fingerprint) = fingerprint {
+            let signed_by = Some(Arc::new(signed_by));
+            let remembered = &tokens.remembered;
+            remembered.keep(fingerprint, good_until, &principal, signed_by);
+        }
+        Some(principal)
+    })
+    .await;
+    #[cfg(not(feature = "jwks"))]
+    None
+}
+
+#[cfg(feature = "jwks")]
+async fn validate_remote(
+    config: &JwtConfig,
+    jwks_cache: &JwksCache,
+    token: &str,
+) -> Option<(Principal, u64, SignedBy)> {
+    let header = jsonwebtoken::decode_header(token).ok()?;
+    // Remote JWKS validation has a deliberately fixed RSA algorithm set.
+    // Never pass a token-selected algorithm through without this check.
+    if !matches!(
+        header.alg,
+        Algorithm::RS256 | Algorithm::RS384 | Algorithm::RS512
+    ) {
+        return None;
+    }
+    let kid = header.kid.as_deref()?;
+    let key = crate::jwks::get_key(jwks_cache, config, kid).await?;
+    let signed_by = signature_key(&key, Some(header.alg))?;
+    let key = DecodingKey::from_rsa_components(&signed_by.n, &signed_by.e).ok()?;
+    let (principal, good_until) = principal(token, &key, &validation(config, header.alg))?;
+    Some((principal, good_until, signed_by))
+}
+
+/// The key, when it may be used for signatures. A token that is remembered
+/// had its algorithm compared before.
+#[cfg(feature = "jwks")]
+fn signature_key(key: &crate::jwks::JwkKey, algorithm: Option<Algorithm>) -> Option<SignedBy> {
+    let other = |name: &str| algorithm.is_some_and(|used| name != algorithm_name(used));
+    if key.kty != "RSA"
+        || key.alg.as_deref().is_some_and(other)
+        || key
+            .public_key_use
+            .as_deref()
+            .is_some_and(|key_use| key_use != "sig")
+        || key
+            .key_ops
+            .as_ref()
+            .is_some_and(|operations| !operations.iter().any(|operation| operation == "verify"))
+    {
+        return None;
+    }
+    Some(SignedBy {
+        kid: key.kid.clone()?,
+        n: key.n.clone()?,
+        e: key.e.clone()?,
+    })
 }
 
 #[cfg(feature = "jwks")]
@@ -82,45 +187,51 @@ fn algorithm_name(algorithm: Algorithm) -> &'static str {
     }
 }
 
-fn principal_from_claims(claims: &Value) -> Principal {
-    let mut principal = Principal {
-        is_jwt: true,
-        ..Principal::default()
-    };
-    if let Some(roles) = claims.get("roles").and_then(Value::as_array) {
-        principal.roles.extend(roles.iter().filter_map(|value| {
-            value
-                .as_str()
-                .filter(|role| !role.is_empty())
-                .map(str::to_owned)
-        }));
-    }
-    if let Some(role) = claims.get("role") {
-        match role {
-            Value::String(role) if !role.is_empty() => {
-                principal.roles.insert(role.clone());
-            }
-            Value::Array(roles) => principal.roles.extend(roles.iter().filter_map(|value| {
-                value
-                    .as_str()
-                    .filter(|role| !role.is_empty())
-                    .map(str::to_owned)
-            })),
-            _ => {}
+/// What Scafra reads. A claim with a form that nobody expects says nothing.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Claims {
+    exp: Value,
+    nbf: Value,
+    sub: Value,
+    tenant: Value,
+    roles: Value,
+    role: Value,
+    scope: Value,
+    scp: Value,
+}
+
+fn principal_from_claims(claims: Claims) -> Principal {
+    fn text(claim: Value) -> Option<String> {
+        match claim {
+            Value::String(text) => Some(text),
+            _ => None,
         }
     }
-    if let Some(scope) = claims.get("scope").and_then(Value::as_str) {
-        principal
-            .scopes
-            .extend(scope.split_whitespace().map(str::to_owned));
+    fn list(claim: Value) -> impl Iterator<Item = String> {
+        let values = match claim {
+            Value::Array(values) => values,
+            _ => Vec::new(),
+        };
+        let texts = values.into_iter().filter_map(text);
+        texts.filter(|text| !text.is_empty())
     }
-    if let Some(scopes) = claims.get("scp").and_then(Value::as_array) {
-        principal.scopes.extend(scopes.iter().filter_map(|value| {
-            value
-                .as_str()
-                .filter(|scope| !scope.is_empty())
-                .map(str::to_owned)
-        }));
+    let mut roles = list(claims.roles).collect::<HashSet<_>>();
+    match claims.role {
+        Value::String(role) if !role.is_empty() => {
+            roles.insert(role);
+        }
+        role => roles.extend(list(role)),
     }
-    principal
+    let mut scopes = list(claims.scp).collect::<HashSet<_>>();
+    if let Value::String(scope) = &claims.scope {
+        scopes.extend(scope.split_whitespace().map(str::to_owned));
+    }
+    Principal {
+        is_jwt: true,
+        name: text(claims.sub),
+        tenant: text(claims.tenant),
+        roles,
+        scopes,
+    }
 }

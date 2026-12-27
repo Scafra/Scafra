@@ -1,0 +1,22 @@
+scafra:
+  profiles:
+    active: dev # production: SCAFRA_PROFILE=production
+server:
+  port: 8080
+actuator:
+  endpoints: [health, live, ready]
+security:
+  enabled: true
+  permit_all: [/health, /health/started, /live, /ready]
+  session:
+    enabled: true
+    login_path: /staff/login
+  audit:
+    database: true
+mail:
+  from: Nordhus <shop@example.com>
+shop:
+  delivery_cents: 4900
+  free_delivery_from_cents: 50000
+  # How long an order waits for the payment before its products are for sale again.
+  minutes_to_pay: 30

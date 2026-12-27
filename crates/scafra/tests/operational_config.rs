@@ -114,9 +114,11 @@ async fn loader_body_limit_and_processing_deadline_change_real_http_behavior() {
     assert!(at_limit.ends_with('8'));
     let over = request(address, b"POST /raw HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 9\r\n\r\n123456789").await;
     assert!(over.starts_with("HTTP/1.1 413"), "{over}");
-    assert!(over.contains("application/json"));
+    assert!(over.contains("application/problem+json"), "{over}");
+    assert!(over.contains("\"code\":\"payload_too_large\""), "{over}");
     assert!(
-        over.ends_with("{\"code\":\"payload_too_large\",\"message\":\"request body too large\"}")
+        over.contains("\"detail\":\"request body too large\""),
+        "{over}"
     );
     let slow = request(
         address,

@@ -1,0 +1,37 @@
+use std::time::Duration;
+
+use scafra::prelude::*;
+use serde::{Deserialize, Serialize};
+
+/// Settings from `application.yaml` and the environment.
+#[derive(Debug, Clone, Serialize, Deserialize, Config)]
+#[config(prefix = "work")]
+pub struct WorkSettings {
+    pause_seconds: u64,
+}
+
+impl Default for WorkSettings {
+    fn default() -> Self {
+        Self { pause_seconds: 5 }
+    }
+}
+
+#[service]
+pub struct Work {
+    settings: Settings<WorkSettings>,
+}
+
+impl Work {
+    async fn step(&self, number: u64) {
+        scafra::info!(number, "worked");
+        tokio::time::sleep(Duration::from_secs(self.settings.pause_seconds)).await;
+    }
+}
+
+/// Runs until the process is asked to stop. Components are injected.
+#[scafra::main(worker)]
+async fn main(work: Arc<Work>) {
+    for number in 1.. {
+        work.step(number).await;
+    }
+}

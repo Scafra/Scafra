@@ -95,13 +95,17 @@ impl Future for ShutdownFuture {
 
 /// Failure to deliver an explicit shutdown request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum ShutdownRequestError {
+    /// The server stops already.
     #[error("the Scafra shutdown request was already sent")]
     AlreadyRequested,
 
+    /// The server is gone.
     #[error("the Scafra server is no longer waiting for a shutdown request")]
     ReceiverDropped,
 
+    /// The server cannot be told to stop.
     #[error("the Scafra shutdown request channel is unavailable")]
     ChannelUnavailable,
 }
@@ -220,6 +224,7 @@ pub async fn serve_on_with_policy_and_actuator(
     .await
 }
 
+/// Serves on a listener that is open, with a time limit for the stop.
 #[cfg(all(feature = "actuator", feature = "security"))]
 pub async fn serve_on_with_policy_and_actuator_and_security(
     address: SocketAddr,
@@ -492,6 +497,29 @@ where
     .await
 }
 
+/// Serves until `shutdown` resolves. The caller owns the rest of the lifecycle.
+#[doc(hidden)]
+pub async fn serve_application<F>(
+    address: SocketAddr,
+    policy: ShutdownPolicy,
+    options: crate::RouterOptions,
+    router: Option<ApplicationRouter>,
+    shutdown: F,
+    on_server_started: Box<dyn FnOnce() + Send>,
+) -> Result<ServerOutcome, ServerError>
+where
+    F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
+{
+    serve_on_with_signal(
+        address,
+        (shutdown, Some(on_server_started)),
+        policy,
+        options,
+        router,
+    )
+    .await
+}
+
 async fn shutdown_with_callback<F, C>(shutdown: F, callback: C) -> Result<ShutdownReason, WebError>
 where
     F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
@@ -505,6 +533,24 @@ where
             .unwrap_or(ShutdownReason::RuntimeFailure),
     );
     result
+}
+
+/// Opens the port, or takes the one that `scafra dev` kept open.
+async fn open(address: SocketAddr) -> std::io::Result<TcpListener> {
+    #[cfg(debug_assertions)]
+    {
+        let listener = match scafra_dev::given(address) {
+            Some(given) => {
+                given.set_nonblocking(true)?;
+                TcpListener::from_std(given)?
+            }
+            None => TcpListener::bind(address).await?,
+        };
+        scafra_dev::listening(listener.local_addr()?);
+        Ok(listener)
+    }
+    #[cfg(not(debug_assertions))]
+    TcpListener::bind(address).await
 }
 
 async fn serve_on_with_signal<F>(
@@ -540,7 +586,7 @@ where
         None => crate::routing::build_router_with_options(&options).map_err(ServerError::from)?,
     };
     scafra_foundation::startup!("application routes built");
-    let listener = TcpListener::bind(address)
+    let listener = open(address)
         .await
         .map_err(|source| ServerError::from(WebError::Bind { address, source }))?;
     scafra_foundation::startup!(%address, "server socket bound");
@@ -590,7 +636,9 @@ where
     crate::connection::serve(listener, router, shutdown, policy, Default::default()).await
 }
 
-async fn shutdown_signal() -> Result<ShutdownReason, WebError> {
+/// Resolves at Ctrl-C or SIGTERM.
+#[doc(hidden)]
+pub async fn shutdown_signal() -> Result<ShutdownReason, WebError> {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await

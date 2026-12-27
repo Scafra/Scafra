@@ -1,0 +1,655 @@
+//! Parts shared by controller routes and route functions.
+
+use proc_macro2::{Ident, Span, TokenStream};
+use quote::quote;
+use syn::{
+    ext::IdentExt,
+    parse::{Parse, ParseStream},
+    punctuated::Punctuated,
+    Attribute, Error, Expr, FnArg, Lit, LitInt, LitStr, Meta, Pat, Result, ReturnType, Signature,
+    Token, Type,
+};
+
+const METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
+
+/// One method and path, for example `#[get("/{id}")]`.
+pub(crate) struct Route {
+    pub(crate) method: &'static str,
+    pub(crate) path: LitStr,
+}
+
+impl Route {
+    pub(crate) fn new(method: &str, path: LitStr) -> Result<Self> {
+        let method = METHODS
+            .into_iter()
+            .find(|name| *name == method)
+            .ok_or_else(|| Error::new_spanned(&path, "unknown HTTP method"))?;
+        let value = path.value();
+        if !value.is_empty() && !value.starts_with('/') {
+            return Err(Error::new_spanned(
+                &path,
+                "a route path must start with '/', for example \"/orders/{id}\"",
+            ));
+        }
+        if value
+            .split('/')
+            .any(|segment| segment.starts_with(':') || segment.starts_with('*'))
+        {
+            return Err(Error::new_spanned(
+                &path,
+                "write a path parameter as `{id}` and the rest of a path as `{*rest}`",
+            ));
+        }
+        Ok(Self { method, path })
+    }
+
+    /// The same route where a version is written in its path.
+    pub(crate) fn in_version(&self, version: u32) -> Self {
+        let written = self.path.value();
+        let path = if version == 0 {
+            written
+        } else if written.contains("{version}") {
+            written.replacen("{version}", &format!("v{version}"), 1)
+        } else {
+            format!("/v{version}{written}")
+        };
+        Self {
+            method: self.method,
+            path: LitStr::new(&path, self.path.span()),
+        }
+    }
+
+    pub(crate) fn method_literal(&self) -> LitStr {
+        LitStr::new(&self.method.to_uppercase(), Span::call_site())
+    }
+
+    pub(crate) fn method_ident(&self) -> syn::Ident {
+        syn::Ident::new(self.method, Span::call_site())
+    }
+}
+
+/// Everything Scafra reads from the attributes of a handler.
+pub(crate) struct RouteAttributes {
+    pub(crate) routes: Vec<Route>,
+    pub(crate) policy: RoutePolicyArgs,
+    pub(crate) layers: Vec<Expr>,
+    pub(crate) limits: Option<Limits>,
+    /// Empty when the route does not say a version.
+    pub(crate) versions: Vec<u32>,
+    pub(crate) documentation: Vec<LitStr>,
+}
+
+impl RouteAttributes {
+    /// Removes the attributes from the handler, so they do not run again.
+    pub(crate) fn take(attributes: &mut Vec<Attribute>) -> Result<Self> {
+        let mut routes = Vec::new();
+        for attribute in attributes.iter() {
+            if let Some(method) = route_method(attribute) {
+                routes.push(Route::new(method, attribute.parse_args()?)?);
+            }
+        }
+        let policy = parse_route_policy(attributes)?;
+        let layers = take_layers(attributes)?;
+        let versions = take_versions(attributes)?;
+        let limits = take_limits(attributes)?;
+        let repeated = take_repeated(attributes, &routes)?;
+        let layers = limits
+            .iter()
+            .flat_map(Limits::layers)
+            .chain(repeated)
+            .chain(layers)
+            .collect();
+        let documentation = documentation(attributes);
+        attributes.retain(|attribute| {
+            route_method(attribute).is_none() && !is_policy_attribute(attribute)
+        });
+        Ok(Self {
+            routes,
+            policy,
+            layers,
+            limits,
+            versions,
+            documentation,
+        })
+    }
+}
+
+pub(crate) fn take_layers(attributes: &mut Vec<Attribute>) -> Result<Vec<Expr>> {
+    let mut layers = Vec::new();
+    for attribute in attributes.iter().filter(|attribute| is(attribute, "layer")) {
+        layers.push(attribute.parse_args()?);
+    }
+    attributes.retain(|attribute| !is(attribute, "layer"));
+    Ok(layers)
+}
+
+/// `#[limits(body = "2GB", timeout = "10m")]`
+pub(crate) struct Limits {
+    pub(crate) body: Option<usize>,
+    pub(crate) timeout: Option<u64>,
+    pub(crate) rate: Option<scafra_plan::Rate>,
+    by: Option<syn::Path>,
+}
+
+impl Parse for Limits {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let mut limits = Self {
+            body: None,
+            timeout: None,
+            rate: None,
+            by: None,
+        };
+        let entries = Punctuated::<syn::MetaNameValue, Token![,]>::parse_terminated(input)?;
+        for entry in &entries {
+            if entry.path.is_ident("body") {
+                limits.body = Some(bytes(&entry.value)?);
+            } else if entry.path.is_ident("timeout") {
+                limits.timeout = Some(crate::parse::milliseconds(&entry.value)?);
+            } else if entry.path.is_ident("rate") {
+                limits.rate = Some(rate(&entry.value)?);
+            } else if entry.path.is_ident("by") {
+                let Expr::Path(by) = &entry.value else {
+                    return Err(Error::new_spanned(
+                        &entry.value,
+                        "write `by = ip`, `by = user` or the name of a function",
+                    ));
+                };
+                limits.by = Some(by.path.clone());
+            } else {
+                return Err(Error::new_spanned(
+                    &entry.path,
+                    "`#[limits]` accepts `body`, `timeout`, `rate` and `by`",
+                ));
+            }
+        }
+        if entries.is_empty() {
+            return Err(
+                input.error("write `body = \"10MB\"`, `timeout = \"5m\"` or `rate = \"5/1m\"`")
+            );
+        }
+        if let (Some(by), None) = (&limits.by, &limits.rate) {
+            return Err(Error::new_spanned(by, "`by` belongs to `rate = \"5/1m\"`"));
+        }
+        Ok(limits)
+    }
+}
+
+impl Limits {
+    fn layers(&self) -> Vec<Expr> {
+        // Extractors such as `Json` have a ceiling of their own.
+        let body = self.body.map(
+            |body| syn::parse_quote!(::scafra::web::axum::extract::DefaultBodyLimit::max(#body)),
+        );
+        let rate = self.rate.map(|rate| {
+            let (requests, seconds) = (rate.requests, rate.per.as_secs());
+            let by = match &self.by {
+                None => quote!(),
+                Some(by) if by.is_ident("ip") => quote!(),
+                Some(by) if by.is_ident("user") => quote!(.by_user()),
+                Some(by) => quote!(.by(#by)),
+            };
+            syn::parse_quote!(::scafra::web::RateLimit::new(
+                #requests,
+                ::core::time::Duration::from_secs(#seconds),
+            )#by)
+        });
+        body.into_iter().chain(rate).collect()
+    }
+
+    pub(crate) fn register(
+        &self,
+        controller: &TokenStream,
+        route: &Route,
+        prefix: &TokenStream,
+    ) -> TokenStream {
+        let method = route.method_literal();
+        let path = &route.path;
+        let body = match self.body {
+            Some(body) => quote!(::core::option::Option::Some(#body)),
+            None => quote!(::core::option::Option::None),
+        };
+        let timeout = match self.timeout {
+            Some(timeout) => quote! {
+                ::core::option::Option::Some(::core::time::Duration::from_millis(#timeout))
+            },
+            None => quote!(::core::option::Option::None),
+        };
+        quote! {
+            ::scafra::web::__private::inventory::submit! {
+                ::scafra::web::RouteLimits {
+                    controller: #controller,
+                    method: #method,
+                    prefix: #prefix,
+                    path: #path,
+                    body: #body,
+                    timeout: #timeout,
+                }
+            }
+        }
+    }
+}
+
+/// Reads `"500KB"`, `"10MB"` or `"2GB"`.
+fn bytes(value: &Expr) -> Result<usize> {
+    let wrong = || {
+        Error::new_spanned(
+            value,
+            "write a size as `\"500KB\"`, `\"10MB\"` or `\"2GB\"`",
+        )
+    };
+    let Expr::Lit(syn::ExprLit {
+        lit: Lit::Str(text),
+        ..
+    }) = value
+    else {
+        return Err(wrong());
+    };
+    let written = text.value();
+    let split = written
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(written.len());
+    let (number, unit) = written.split_at(split);
+    let factor = match unit.trim() {
+        "B" => 1,
+        "KB" => 1 << 10,
+        "MB" => 1 << 20,
+        "GB" => 1_usize << 30,
+        _ => 0,
+    };
+    number
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| number.checked_mul(factor))
+        .filter(|bytes| *bytes > 0)
+        .ok_or_else(wrong)
+}
+
+fn rate(value: &Expr) -> Result<scafra_plan::Rate> {
+    let Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(text),
+        ..
+    }) = value
+    else {
+        return Err(Error::new_spanned(value, "write a rate such as `\"5/1m\"`"));
+    };
+    text.value()
+        .parse()
+        .map_err(|problem: String| Error::new_spanned(text, problem))
+}
+
+fn take_limits(attributes: &mut Vec<Attribute>) -> Result<Option<Limits>> {
+    let mut limits = None;
+    for attribute in attributes
+        .iter()
+        .filter(|attribute| is(attribute, "limits"))
+    {
+        if limits.replace(attribute.parse_args()?).is_some() {
+            return Err(Error::new_spanned(attribute, "write `#[limits]` only once"));
+        }
+    }
+    attributes.retain(|attribute| !is(attribute, "limits"));
+    Ok(limits)
+}
+
+/// `#[etag]` and `#[idempotent(keep = "24h", required)]`
+fn take_repeated(attributes: &mut Vec<Attribute>, routes: &[Route]) -> Result<Vec<Expr>> {
+    let mut layers = Vec::new();
+    let only = |attribute: &Attribute, reads: bool, problem: &str| {
+        let fits = |route: &Route| matches!(route.method, "get" | "head") == reads;
+        if routes.iter().all(fits) {
+            Ok(())
+        } else {
+            Err(Error::new_spanned(attribute, problem))
+        }
+    };
+    for attribute in attributes.iter() {
+        if is(attribute, "etag") {
+            attribute.meta.require_path_only()?;
+            only(attribute, true, "`#[etag]` is for routes with `#[get]`")?;
+            layers.push(syn::parse_quote!(::scafra::web::Conditional));
+        } else if is(attribute, "idempotent") {
+            only(
+                attribute,
+                false,
+                "`#[get]` can be repeated already; remove `#[idempotent]`",
+            )?;
+            let mut options = quote!();
+            if !matches!(attribute.meta, syn::Meta::Path(_)) {
+                for option in attribute
+                    .parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)?
+                {
+                    options.extend(match &option {
+                        syn::Meta::Path(path) if path.is_ident("required") => quote!(.required()),
+                        syn::Meta::NameValue(entry) if entry.path.is_ident("keep") => {
+                            let keep = crate::parse::milliseconds(&entry.value)?;
+                            quote!(.keep(::core::time::Duration::from_millis(#keep)))
+                        }
+                        other => {
+                            return Err(Error::new_spanned(
+                                other,
+                                "`#[idempotent]` accepts `keep = \"24h\"` and `required`",
+                            ))
+                        }
+                    });
+                }
+            }
+            layers.push(syn::parse_quote!(::scafra::web::Idempotent::new()#options));
+        }
+    }
+    attributes.retain(|attribute| !is(attribute, "etag") && !is(attribute, "idempotent"));
+    Ok(layers)
+}
+
+/// `#[version(2)]` or `#[version(1, 2)]`
+fn take_versions(attributes: &mut Vec<Attribute>) -> Result<Vec<u32>> {
+    let mut versions = Vec::new();
+    for attribute in attributes
+        .iter()
+        .filter(|attribute| is(attribute, "version"))
+    {
+        for number in
+            attribute.parse_args_with(Punctuated::<LitInt, Token![,]>::parse_terminated)?
+        {
+            let version = version_number(&number)?;
+            if versions.contains(&version) {
+                return Err(Error::new_spanned(number, "this version is written twice"));
+            }
+            versions.push(version);
+        }
+        if versions.is_empty() {
+            return Err(Error::new_spanned(
+                attribute,
+                "write a version, for example `#[version(1)]`",
+            ));
+        }
+    }
+    attributes.retain(|attribute| !is(attribute, "version"));
+    Ok(versions)
+}
+
+pub(crate) fn version_number(number: &LitInt) -> Result<u32> {
+    match number.base10_parse() {
+        Ok(0) | Err(_) => Err(Error::new_spanned(
+            number,
+            "a version is a whole number from 1",
+        )),
+        Ok(version) => Ok(version),
+    }
+}
+
+/// `#[version]`, a policy and `#[layer]` say something about a route.
+pub(crate) fn is_route_option(attribute: &Attribute) -> bool {
+    is_policy_attribute(attribute)
+        || ["layer", "limits", "version", "etag", "idempotent"]
+            .iter()
+            .any(|name| is(attribute, name))
+}
+
+/// Connects a route with its version, so requests can be moved to it.
+pub(crate) fn register_version(
+    controller: &TokenStream,
+    route: &Route,
+    prefix: &TokenStream,
+    written: (&TokenStream, &LitStr),
+    version: &TokenStream,
+) -> TokenStream {
+    let method = route.method_literal();
+    let path = &route.path;
+    let (written_prefix, written_path) = written;
+    quote! {
+        ::scafra::web::__private::inventory::submit! {
+            ::scafra::web::VersionedRoute {
+                controller: #controller,
+                method: #method,
+                prefix: #prefix,
+                path: #path,
+                written_prefix: #written_prefix,
+                written_path: #written_path,
+                version: #version,
+            }
+        }
+    }
+}
+
+pub(crate) fn is(attribute: &Attribute, name: &str) -> bool {
+    attribute
+        .path()
+        .segments
+        .last()
+        .is_some_and(|segment| segment.ident == name)
+        && !attribute.path().is_ident("derive")
+}
+
+pub(crate) fn route_method(attribute: &Attribute) -> Option<&'static str> {
+    METHODS.into_iter().find(|name| is(attribute, name))
+}
+
+pub(crate) fn is_policy_attribute(attribute: &Attribute) -> bool {
+    ["public", "authenticated", "roles", "scopes"]
+        .iter()
+        .any(|name| is(attribute, name))
+}
+
+pub(crate) fn documentation(attributes: &[Attribute]) -> Vec<LitStr> {
+    attributes
+        .iter()
+        .filter_map(|attribute| match &attribute.meta {
+            Meta::NameValue(meta) if meta.path.is_ident("doc") => match &meta.value {
+                Expr::Lit(expression) => match &expression.lit {
+                    Lit::Str(text) => Some(text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// Calls a handler. With the feature `hotpatch` the call goes through a table,
+/// where new code takes the place of the old one while the application runs.
+pub(crate) fn replaceable(call: &TokenStream, values: &[Ident]) -> TokenStream {
+    if !cfg!(feature = "hotpatch") {
+        return quote!(#call.await);
+    }
+    quote! {
+        ::scafra::__private::replaceable(
+            (#(#values,)*),
+            |(#(#values,)*)| ::std::boxed::Box::pin(async move { #call.await }),
+        ).await
+    }
+}
+
+/// The arguments of a handler after the receiver.
+pub(crate) fn typed_arguments(signature: &Signature) -> Result<Vec<(&Pat, &Type)>> {
+    signature
+        .inputs
+        .iter()
+        .filter_map(|argument| match argument {
+            FnArg::Typed(argument) => Some(Ok((argument.pat.as_ref(), argument.ty.as_ref()))),
+            FnArg::Receiver(receiver) if signature.inputs.first() == Some(argument) => {
+                let _ = receiver;
+                None
+            }
+            FnArg::Receiver(receiver) => Some(Err(Error::new_spanned(
+                receiver,
+                "only '&self' may be used as the controller receiver",
+            ))),
+        })
+        .collect()
+}
+
+/// Registers the API description of one route.
+pub(crate) fn describe(
+    controller: &TokenStream,
+    prefix: &TokenStream,
+    route: &Route,
+    documentation: &[LitStr],
+    inputs: &[&Type],
+    signature: &Signature,
+) -> TokenStream {
+    let handler = signature.ident.unraw().to_string();
+    let method = route.method_literal();
+    let path = &route.path;
+    let probe = quote!(::scafra::web::openapi::__private::probe);
+    let inputs = inputs
+        .iter()
+        .filter(|ty| can_describe(ty))
+        .map(|ty| quote!((&#probe::Probe::<#ty>::new()).input(operation);));
+    let output = match &signature.output {
+        ReturnType::Type(_, ty) if can_describe(ty) => quote! {
+            (&#probe::Probe::<#ty>::new()).output(operation);
+            (&#probe::Probe::<#ty>::new()).problems(operation);
+        },
+        _ => quote!(),
+    };
+    quote! {
+        ::scafra::__scafra_if_openapi! {
+            ::scafra::web::openapi::__private::inventory::submit! {
+                ::scafra::web::openapi::RouteDocumentation {
+                    controller: #controller,
+                    method: #method,
+                    prefix: #prefix,
+                    path: #path,
+                    handler: #handler,
+                    text: &[#(#documentation),*],
+                    describe: |operation| {
+                        #[allow(unused_imports)]
+                        use #probe::{
+                            Input as _, Output as _, Problems as _, UnknownInput as _,
+                            UnknownOutput as _, UnknownProblems as _,
+                        };
+                        let _ = &operation;
+                        #(#inputs)*
+                        #output
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// `impl Trait` and `Self` cannot be written outside the function.
+fn can_describe(ty: &Type) -> bool {
+    fn allowed(tokens: TokenStream) -> bool {
+        tokens.into_iter().all(|token| match token {
+            proc_macro2::TokenTree::Ident(ident) => ident != "impl" && ident != "Self",
+            proc_macro2::TokenTree::Group(group) => allowed(group.stream()),
+            _ => true,
+        })
+    }
+    allowed(quote!(#ty))
+}
+
+#[derive(Default)]
+pub(crate) struct RoutePolicyArgs {
+    explicit_mode: Option<RoutePolicyMode>,
+    role_groups: Vec<Vec<LitStr>>,
+    required_scopes: Vec<LitStr>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoutePolicyMode {
+    Public,
+    Protected,
+}
+
+impl Parse for RoleNames {
+    fn parse(input: ParseStream<'_>) -> Result<Self> {
+        let names = Punctuated::<LitStr, Token![,]>::parse_terminated(input)?;
+        if names.is_empty() {
+            return Err(Error::new(input.span(), "at least one name is required"));
+        }
+        for name in &names {
+            if name.value().trim().is_empty()
+                || name.value().bytes().any(|byte| byte.is_ascii_whitespace())
+            {
+                return Err(Error::new_spanned(
+                    name,
+                    "role and scope names must be non-empty and contain no whitespace",
+                ));
+            }
+        }
+        Ok(Self(names.into_iter().collect()))
+    }
+}
+
+struct RoleNames(Vec<LitStr>);
+
+fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
+    let mut policy = RoutePolicyArgs::default();
+    for attribute in attributes
+        .iter()
+        .filter(|attribute| is_policy_attribute(attribute))
+    {
+        if is(attribute, "public") {
+            if !matches!(attribute.meta, Meta::Path(_)) {
+                return Err(Error::new_spanned(attribute, "`public` takes no arguments"));
+            }
+            policy.set_mode(RoutePolicyMode::Public, attribute)?;
+        } else if is(attribute, "authenticated") {
+            if !matches!(attribute.meta, Meta::Path(_)) {
+                return Err(Error::new_spanned(
+                    attribute,
+                    "`authenticated` takes no arguments",
+                ));
+            }
+            policy.set_mode(RoutePolicyMode::Protected, attribute)?;
+        } else if is(attribute, "roles") {
+            policy
+                .role_groups
+                .push(attribute.parse_args::<RoleNames>()?.0);
+        } else if is(attribute, "scopes") {
+            policy
+                .required_scopes
+                .extend(attribute.parse_args::<RoleNames>()?.0);
+        }
+    }
+    policy.finish()?;
+    Ok(policy)
+}
+
+impl RoutePolicyArgs {
+    fn set_mode(&mut self, mode: RoutePolicyMode, attribute: &Attribute) -> Result<()> {
+        if self.explicit_mode.replace(mode).is_some() {
+            return Err(Error::new_spanned(
+                attribute,
+                "route policy may declare `public` or `authenticated` only once",
+            ));
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        let has_requirements = !self.role_groups.is_empty() || !self.required_scopes.is_empty();
+        if self.explicit_mode == Some(RoutePolicyMode::Public) && has_requirements {
+            return Err(Error::new(
+                Span::call_site(),
+                "a public route cannot also require roles or scopes; remove `#[public]` or the roles",
+            ));
+        }
+        if has_requirements && self.explicit_mode.is_none() {
+            self.explicit_mode = Some(RoutePolicyMode::Protected);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn to_tokens(&self) -> TokenStream {
+        let mode = match self.explicit_mode {
+            None => quote!(::scafra::web::AuthorizationMode::Inherit),
+            Some(RoutePolicyMode::Public) => quote!(::scafra::web::AuthorizationMode::Public),
+            Some(RoutePolicyMode::Protected) => {
+                quote!(::scafra::web::AuthorizationMode::Protected)
+            }
+        };
+        let role_groups = self.role_groups.iter().map(|group| quote!(&[#(#group),*]));
+        let scopes = &self.required_scopes;
+        quote! {
+            ::scafra::web::AuthorizationPolicy {
+                mode: #mode,
+                role_groups: &[#(#role_groups),*],
+                required_scopes: &[#(#scopes),*],
+            }
+        }
+    }
+}

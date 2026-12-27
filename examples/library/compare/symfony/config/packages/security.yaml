@@ -1,0 +1,14 @@
+security:
+    providers:
+        users:
+            memory:
+                users:
+                    - { identifier: kim@example.com, roles: [ROLE_LIBRARIAN] }
+                    - { identifier: ada@example.com, roles: [ROLE_USER] }
+                    - { identifier: bo@example.com, roles: [ROLE_USER] }
+    firewalls:
+        main:
+            stateless: true
+            provider: users
+            access_token:
+                token_handler: App\Security\ApiToken

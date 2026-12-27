@@ -270,7 +270,7 @@ fn main() {
         assert result['exit_code'] == 0, 'unified JWT application failed compilation; see build.log'
         runtime = rejected_process(path, target / 'debug/arch103-security-with-unified-jwks',
                                    'security:\n  enabled: true\n  jwt:\n    enabled: true\n    secret: test-signing-secret\n',
-                                   'jwt', 'module is unavailable', env, False)
+                                   'jwt', 'JWT is unavailable; enable the jwt Cargo feature', env, False)
         return {'compiler': result, 'runtime': runtime}
     record('unified-jwks-cannot-enable-facade-jwt', unified_jwt)
 

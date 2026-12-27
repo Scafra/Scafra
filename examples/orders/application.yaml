@@ -1,0 +1,9 @@
+actuator:
+  endpoints: [health, live, ready]
+security:
+  enabled: true
+  # Set the password with SCAFRA_SECURITY_BASIC_PASSWORD.
+  basic:
+    username: clerk
+notifications:
+  sender: shop@example.com

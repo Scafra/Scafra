@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::*;
-use scafra_core::GraphNodeKind;
+use scafra_plan::GraphNodeKind;
 
 #[test]
 fn sanitizes_file_names_into_rust_identifiers() {
@@ -316,11 +316,11 @@ fn bounded_adversarial_graph_inputs_remain_deterministic() {
     for (source, expected) in [
         (
             "pub struct Value; #[bean] pub fn value<T>() -> Value { Value }",
-            "must not be generic",
+            "cannot tell which `T`",
         ),
         (
             "#[service] pub struct Service { dependency: crate::nested::Dependency }",
-            "qualified paths are not supported",
+            "missing dependency `Dependency`",
         ),
     ] {
         let result = parse_graph(&[SourceFile {
@@ -482,7 +482,7 @@ fn graph_parser_recognizes_nested_types_and_fallible_beans() {
         .nodes
         .iter()
         .find(|node| node.output == "Suffix")
-        .is_some_and(|node| node.fallible));
+        .is_some_and(|node| node.flags.fallible));
     assert_eq!(
         graph
             .nodes
@@ -548,7 +548,7 @@ fn graph_parser_uses_function_declaration_line_after_outer_attributes() {
 }
 
 #[test]
-fn graph_parser_rejects_ambiguous_dependency_names_before_generation() {
+fn graph_parser_resolves_equal_type_names_through_imports() {
     let first = SourceFile {
         module_path: vec!["first".to_owned()],
         source_label: "src/first.rs".to_owned(),
@@ -572,15 +572,15 @@ fn graph_parser_rejects_ambiguous_dependency_names_before_generation() {
         Ok(_) => panic!("ambiguous dependency unexpectedly parsed"),
         Err(errors) => errors,
     };
+    // The import decides which type is meant, so equal names are not a problem.
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains("ambiguous public graph type `Shared`"));
-    assert!(errors[0].contains("`crate::first::Shared` at src/first.rs:1"));
-    assert!(errors[0].contains("`crate::second::Shared` at src/second.rs:2"));
-    assert!(errors[0].contains("declaration `Service` at src/service.rs:3"));
+    assert!(errors[0].contains("missing dependency `Shared` required by `Service`"));
+    assert!(errors[0].contains("type: crate::second::Shared"));
+    assert!(errors[0].contains("src/service.rs:3"));
 }
 
 #[test]
-fn graph_parser_rejects_ambiguous_bean_dependency_names() {
+fn graph_parser_reports_unknown_names_in_the_declaring_module() {
     let first = SourceFile {
         module_path: vec!["first".to_owned()],
         source_label: "src/first.rs".to_owned(),
@@ -605,8 +605,8 @@ fn graph_parser_rejects_ambiguous_bean_dependency_names() {
         Err(errors) => errors,
     };
     assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains("ambiguous public graph type `Shared`"));
-    assert!(errors[0].contains("declaration `produced` at src/provider.rs:3"));
+    assert!(errors[0].contains("missing dependency `Shared` required by `Produced`"));
+    assert!(errors[0].contains("src/provider.rs:3"));
 }
 
 #[test]
@@ -619,27 +619,17 @@ fn graph_parser_reports_source_aware_declaration_errors() {
         ),
         (
             r#"pub struct Value; #[bean] pub fn value<T>() -> Value { Value }"#,
-            "must not be generic",
+            "cannot tell which `T`",
             true,
         ),
         (
             r#"#[service] pub struct Service { dependency: Vec<Value> }"#,
-            "must not be generic",
-            false,
+            "missing dependency `Vec<Value>`",
+            true,
         ),
         (
             r#"#[service] pub struct Service { dependency: crate::other::Value }"#,
-            "qualified paths are not supported",
-            true,
-        ),
-        (
-            r#"#[bean] pub fn value() -> Unknown { Unknown }"#,
-            "must return a public application-owned resource struct",
-            true,
-        ),
-        (
-            r#"#[bean] pub fn pool() -> sqlx::PgPool { loop {} }"#,
-            "qualified bean provider outputs are not supported",
+            "type: crate::other::Value",
             true,
         ),
     ];
@@ -697,8 +687,8 @@ fn graph_parser_accepts_async_providers_and_requires_shared_resource_ownership()
         .iter()
         .find(|node| node.output == "Pool")
         .expect("async provider should be a graph node");
-    assert!(resource.asynchronous);
-    assert!(resource.fallible);
+    assert!(resource.flags.asynchronous);
+    assert!(resource.flags.fallible);
     assert_eq!(
         graph
             .order
@@ -732,7 +722,8 @@ fn rendered_graph_contains_typed_calls_and_provider_context() {
     render_graph(&graph, &mut generated);
     assert!(generated.contains("pub mod __scafra_graph"));
     assert!(generated.contains("crate::providers::prefix()"));
-    assert!(generated.contains("crate::providers::suffix(node_0)"));
+    assert!(generated
+        .contains("crate::providers::suffix(::scafra::core::__private::taken(&mut node_0))"));
     assert!(generated.contains("GraphPhase::Construction"));
     assert!(generated.contains("src/providers.rs:8"));
 }
@@ -763,8 +754,9 @@ fn rendered_graph_composes_services_into_injected_controllers() {
         .any(|node| node.kind == GraphNodeKind::Controller));
     let mut generated = String::new();
     render_graph(&graph, &mut generated);
-    assert!(generated.contains("crate::app::GreetingService::new(node_"));
-    assert!(generated.contains("__scafra_register_routes_with(router, node_"));
+    assert!(generated
+        .contains("crate::app::GreetingService::new(::scafra::core::__private::taken(&mut node_"));
+    assert!(generated.contains("__scafra_register_routes_with(router, self.node_"));
     assert!(generated.contains("ControllerRoutes>::route_metadata()"));
     assert!(generated.contains("pub fn build_router_with_health_registry"));
     assert!(generated.contains("router_with_health_registry(actuator, health_registry)"));
@@ -801,9 +793,11 @@ fn rendered_graph_shares_arc_dependencies_and_supports_non_default_consumers() {
     let mut generated = String::new();
     render_graph(&graph, &mut generated);
     assert!(generated.contains("Arc<crate::app::First>"));
-    assert!(generated.contains("::std::sync::Arc::new(crate::app::First::new(node_3.clone()))"));
-    assert!(generated.contains("FirstController::new(node_0.clone())"));
-    assert!(generated.contains("__scafra_register_routes_with(router, node_"));
+    assert!(generated
+        .contains("crate::app::First::new(::scafra::core::__private::live(&node_3).clone())"));
+    assert!(generated
+        .contains("FirstController::new(::scafra::core::__private::live(&node_0).clone())"));
+    assert!(generated.contains("__scafra_register_routes_with(router, self.node_"));
 }
 
 #[test]
@@ -830,21 +824,211 @@ fn rendered_async_graph_retains_and_rolls_back_resources_in_dependency_order() {
     assert!(generated.contains("pub async fn compose_async"));
     assert!(generated.contains("pub fn build_router_and_resources"));
     assert!(!generated.contains("pub fn build_router(self"));
-    assert!(generated.contains("crate::providers::pool().await"));
-    assert!(generated.contains("crate::providers::worker(node_0.clone()).await"));
-    assert!(generated.contains("managed_0: node_0.clone()"));
+    assert!(generated.contains("crate::providers::pool())).await"));
+    assert!(generated
+        .contains(r#"Some(::std::boxed::Box::pin(context.construct("crate::providers::worker", crate::providers::worker(argument_0))).await)"#));
+    assert!(generated.contains("managed_0: node_0"));
     assert!(generated.contains("managed_1: node_1"));
     let shutdown = generated
         .split("impl ::scafra::core::AsyncResourceSet")
         .nth(1)
         .expect("resource set implementation should be generated");
     assert!(shutdown.find("worker").unwrap() < shutdown.find("pool").unwrap());
-    assert!(generated.contains("ProviderFailure::cleanup_failure"));
-    assert!(generated.contains("GraphError::startup_failure(original, cleanup_failures)"));
+    assert!(generated.contains("::scafra::core::__private::shut_down("));
+    assert!(generated.contains("GraphError::startup_failure(original, failures)"));
+}
+
+fn source(module: &str, text: &str) -> SourceFile {
+    SourceFile {
+        module_path: vec![module.to_owned()],
+        source_label: format!("src/main/{module}.rs"),
+        syntax: syn::parse_file(text).unwrap(),
+    }
+}
+
+fn graph_errors(files: &[SourceFile]) -> Vec<String> {
+    match parse_graph(files).unwrap() {
+        Ok(_) => panic!("the graph should be rejected"),
+        Err(errors) => errors,
+    }
+}
+
+const ORDERS: &str = r#"
+    pub trait OrderStore: Send + Sync {}
+    #[repository] pub struct SqlStore;
+    impl OrderStore for SqlStore {}
+"#;
+
+#[test]
+fn traits_are_injected_from_their_only_implementation() {
+    let graph = parse_graph(&[
+        source("store", ORDERS),
+        source(
+            "service",
+            "use crate::store::OrderStore; #[service] pub struct Orders { store: Arc<dyn OrderStore> }",
+        ),
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(graph.trait_slots.len(), 1);
+    assert_eq!(graph.trait_slots[0].key, "dyn crate::store::OrderStore");
+    let mut generated = String::new();
+    render_graph(&graph, &mut generated);
+    // A test can replace the trait without knowing the implementation.
+    assert!(
+        generated.contains("pub trait_0: Option<::std::sync::Arc<dyn crate::store::OrderStore>>")
+    );
+    // The replaced implementation is not constructed.
+    assert!(generated.contains("overrides.trait_0.is_none()"));
+}
+
+#[test]
+fn several_implementations_need_a_qualifier() {
+    let consumer = |qualifier: &str| {
+        source(
+            "service",
+            &format!("use crate::store::*; #[service] pub struct Orders {{ {qualifier} store: Arc<dyn OrderStore> }}"),
+        )
+    };
+    let stores = r#"
+        pub struct Archive;
+        pub trait OrderStore: Send + Sync {}
+        #[repository] pub struct SqlStore;
+        impl OrderStore for SqlStore {}
+        #[repository] #[qualifier(Archive)] pub struct ArchiveStore;
+        impl OrderStore for ArchiveStore {}
+    "#;
+    let graph = parse_graph(&[source("store", stores), consumer("#[qualifier(Archive)]")])
+        .unwrap()
+        .unwrap();
+    let orders = graph
+        .nodes
+        .iter()
+        .find(|node| node.output == "Orders")
+        .unwrap();
+    let target = orders.dependencies[0].targets[0];
+    assert_eq!(graph.nodes[target].output, "ArchiveStore");
+
+    let unqualified = stores.replace("#[qualifier(Archive)]", "");
+    let errors = graph_errors(&[source("store", &unqualified), consumer("")]);
+    assert!(
+        errors[0].contains("several implementations of `dyn OrderStore`"),
+        "{errors:?}"
+    );
+    assert!(errors[0].contains("SqlStore") && errors[0].contains("ArchiveStore"));
+    assert!(errors[0].contains("#[qualifier(...)]"));
+}
+
+#[test]
+fn defaults_yield_and_unused_defaults_are_not_started() {
+    let library = "pub struct Mailer; #[provides(default)] pub fn mailer() -> Mailer { Mailer }";
+    let service = "use crate::mail::Mailer; #[service] pub struct Orders { mailer: Mailer }";
+    let graph = parse_graph(&[source("mail", library), source("orders", service)])
+        .unwrap()
+        .unwrap();
+    assert_eq!(graph.nodes.len(), 2);
+
+    let own = "use crate::mail::Mailer; #[provides] pub fn own_mailer() -> Mailer { Mailer }";
+    let graph = parse_graph(&[
+        source("mail", library),
+        source("orders", service),
+        source("own", own),
+    ])
+    .unwrap()
+    .unwrap();
+    assert!(graph
+        .nodes
+        .iter()
+        .any(|node| node.provider == "crate::own::own_mailer"));
+    assert_eq!(graph.removed.len(), 1);
+
+    let graph = parse_graph(&[source("mail", library)]).unwrap().unwrap();
+    assert!(graph.nodes.is_empty());
+}
+
+#[test]
+fn a_default_yields_only_for_traits_that_somebody_asks_for() {
+    let library = "pub struct Mailer; impl std::fmt::Debug for Mailer {} pub trait Send {}
+        impl Send for Mailer {}
+        #[provides(default)] pub fn mailer() -> Mailer { Mailer }";
+    let own = "use crate::mail::Send; pub struct Own; impl std::fmt::Debug for Own {}
+        impl Send for Own {} #[provides] pub fn own() -> Own { Own }";
+    let left = |service: &str| {
+        let files = [
+            source("mail", library),
+            source("own", own),
+            source("orders", service),
+        ];
+        let graph = parse_graph(&files).unwrap().unwrap();
+        let mut left = graph.nodes.iter().map(|node| node.provider.clone());
+        left.any(|provider| provider == "crate::mail::mailer")
+    };
+    assert!(left(
+        "use crate::{mail::Mailer, own::Own}; #[service] pub struct Orders { mailer: Mailer, own: Own }"
+    ));
+    assert!(!left(
+        "use std::sync::Arc; #[service] pub struct Orders { send: Arc<dyn crate::mail::Send> }"
+    ));
+}
+
+#[test]
+fn foreign_types_can_be_provided_and_cloned_to_several_consumers() {
+    let graph = parse_graph(&[source(
+        "clients",
+        r#"
+            #[provides] pub fn client() -> reqwest::Client { todo!() }
+            #[service] pub struct First { client: reqwest::Client }
+            #[service] pub struct Second { client: reqwest::Client }
+        "#,
+    )])
+    .unwrap()
+    .unwrap();
+    let mut generated = String::new();
+    render_graph(&graph, &mut generated);
+    assert!(generated.contains("::reqwest::Client"));
+    assert_eq!(
+        generated
+            .matches("::new(::scafra::core::__private::live(&node_0).clone())")
+            .count()
+            / 2,
+        2,
+        "both the synchronous and asynchronous composition clone the handle"
+    );
+}
+
+#[test]
+fn missing_dependency_explains_who_needs_it_and_what_to_do() {
+    let errors = graph_errors(&[source(
+        "orders",
+        r#"
+            pub struct Repository;
+            #[service] pub struct Orders { repository: Repository }
+            #[controller("/orders")] pub struct OrderController { orders: Orders }
+        "#,
+    )]);
+    let error = &errors[0];
+    assert!(error.contains("missing dependency `Repository` required by `Orders`"));
+    assert!(
+        error.contains(
+            "`Orders` (src/main/orders.rs:3) <- `OrderController` (src/main/orders.rs:4)"
+        ),
+        "{error}"
+    );
+    assert!(error.contains("help: add `#[service]` to `Repository`"));
+}
+
+#[test]
+fn duplicate_routes_are_rejected_during_the_build() {
+    let errors = graph_errors(&[
+        source("first", "#[get(\"/orders/{id}\")] async fn one() {}"),
+        source("second", "#[get(\"/orders/{order}\")] async fn two() {}"),
+    ]);
+    assert!(errors[0].contains("src/main/first.rs"), "{errors:?}");
+    assert!(errors[0].contains("src/main/second.rs"));
 }
 
 struct TestBuildExtension {
-    metadata: scafra_foundation::PhaseMetadata,
+    metadata: scafra_plan::PhaseMetadata,
     label: &'static str,
     calls: std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
     failure: Option<&'static str>,
@@ -852,7 +1036,7 @@ struct TestBuildExtension {
 }
 
 impl BuildExtension for TestBuildExtension {
-    fn metadata(&self) -> scafra_foundation::PhaseMetadata {
+    fn metadata(&self) -> scafra_plan::PhaseMetadata {
         self.metadata
     }
 
@@ -877,7 +1061,7 @@ fn test_context() -> BuildContext {
 }
 
 fn test_extension(
-    metadata: scafra_foundation::PhaseMetadata,
+    metadata: scafra_plan::PhaseMetadata,
     label: &'static str,
     calls: &std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>,
 ) -> Box<dyn BuildExtension> {
@@ -907,18 +1091,13 @@ fn build_extensions_are_optional_and_run_in_deterministic_order() {
 
     let extensions = vec![
         test_extension(
-            scafra_foundation::PhaseMetadata::new(
-                scafra_foundation::Phase::BuildTime,
-                "same",
-                10,
-                "src/z.rs",
-            ),
+            scafra_plan::PhaseMetadata::new(scafra_plan::Phase::BuildTime, "same", 10, "src/z.rs"),
             "z",
             &calls,
         ),
         test_extension(
-            scafra_foundation::PhaseMetadata::new(
-                scafra_foundation::Phase::BuildTime,
+            scafra_plan::PhaseMetadata::new(
+                scafra_plan::Phase::BuildTime,
                 "later",
                 20,
                 "src/later.rs",
@@ -927,12 +1106,7 @@ fn build_extensions_are_optional_and_run_in_deterministic_order() {
             &calls,
         ),
         test_extension(
-            scafra_foundation::PhaseMetadata::new(
-                scafra_foundation::Phase::BuildTime,
-                "same",
-                10,
-                "src/a.rs",
-            ),
+            scafra_plan::PhaseMetadata::new(scafra_plan::Phase::BuildTime, "same", 10, "src/a.rs"),
             "a",
             &calls,
         ),
@@ -943,18 +1117,13 @@ fn build_extensions_are_optional_and_run_in_deterministic_order() {
     let reversed_calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let reversed_extensions = vec![
         test_extension(
-            scafra_foundation::PhaseMetadata::new(
-                scafra_foundation::Phase::BuildTime,
-                "same",
-                10,
-                "src/a.rs",
-            ),
+            scafra_plan::PhaseMetadata::new(scafra_plan::Phase::BuildTime, "same", 10, "src/a.rs"),
             "a",
             &reversed_calls,
         ),
         test_extension(
-            scafra_foundation::PhaseMetadata::new(
-                scafra_foundation::Phase::BuildTime,
+            scafra_plan::PhaseMetadata::new(
+                scafra_plan::Phase::BuildTime,
                 "later",
                 20,
                 "src/later.rs",
@@ -963,12 +1132,7 @@ fn build_extensions_are_optional_and_run_in_deterministic_order() {
             &reversed_calls,
         ),
         test_extension(
-            scafra_foundation::PhaseMetadata::new(
-                scafra_foundation::Phase::BuildTime,
-                "same",
-                10,
-                "src/z.rs",
-            ),
+            scafra_plan::PhaseMetadata::new(scafra_plan::Phase::BuildTime, "same", 10, "src/z.rs"),
             "z",
             &reversed_calls,
         ),
@@ -981,8 +1145,8 @@ fn build_extensions_are_optional_and_run_in_deterministic_order() {
 fn extension_metadata_is_validated_before_any_extension_runs() {
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let invalid = test_extension(
-        scafra_foundation::PhaseMetadata::new(
-            scafra_foundation::Phase::Runtime,
+        scafra_plan::PhaseMetadata::new(
+            scafra_plan::Phase::Runtime,
             "runtime-extension",
             0,
             "src/runtime.rs",
@@ -1001,8 +1165,8 @@ fn extension_metadata_is_validated_before_any_extension_runs() {
     assert!(calls.borrow().is_empty());
 
     let duplicate_calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    let duplicate_metadata = scafra_foundation::PhaseMetadata::new(
-        scafra_foundation::Phase::BuildTime,
+    let duplicate_metadata = scafra_plan::PhaseMetadata::new(
+        scafra_plan::Phase::BuildTime,
         "duplicate",
         5,
         "src/duplicate.rs",
@@ -1025,8 +1189,8 @@ fn extension_metadata_is_validated_before_any_extension_runs() {
 fn extension_failures_preserve_metadata_and_controlled_message() {
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let extension = Box::new(TestBuildExtension {
-        metadata: scafra_foundation::PhaseMetadata::new(
-            scafra_foundation::Phase::BuildTime,
+        metadata: scafra_plan::PhaseMetadata::new(
+            scafra_plan::Phase::BuildTime,
             "failing-extension",
             0,
             "build.rs:17",
@@ -1086,8 +1250,8 @@ fn build_output_rejects_unsafe_and_duplicate_paths_without_mutation() {
 fn output_failures_identify_the_extension_and_discovery_does_not_commit() {
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let collision_extension = Box::new(TestBuildExtension {
-        metadata: scafra_foundation::PhaseMetadata::new(
-            scafra_foundation::Phase::BuildTime,
+        metadata: scafra_plan::PhaseMetadata::new(
+            scafra_plan::Phase::BuildTime,
             "generated-collision",
             0,
             "build.rs:19",
@@ -1116,8 +1280,8 @@ fn output_failures_identify_the_extension_and_discovery_does_not_commit() {
     ));
 
     let extension = Box::new(TestBuildExtension {
-        metadata: scafra_foundation::PhaseMetadata::new(
-            scafra_foundation::Phase::BuildTime,
+        metadata: scafra_plan::PhaseMetadata::new(
+            scafra_plan::Phase::BuildTime,
             "unsafe-output",
             0,
             "build.rs:23",
@@ -1144,8 +1308,8 @@ fn output_failures_identify_the_extension_and_discovery_does_not_commit() {
     std::fs::create_dir_all(&output_dir).unwrap();
     let generated_path = output_dir.join("scafra_modules.rs");
     let extension = Box::new(TestBuildExtension {
-        metadata: scafra_foundation::PhaseMetadata::new(
-            scafra_foundation::Phase::BuildTime,
+        metadata: scafra_plan::PhaseMetadata::new(
+            scafra_plan::Phase::BuildTime,
             "failing-extension",
             0,
             "build.rs:31",
@@ -1297,8 +1461,8 @@ fn opt_in_discovery_preserves_direct_outputs_and_commits_extension_artifacts() {
 
     let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let module_extension = Box::new(TestBuildExtension {
-        metadata: scafra_foundation::PhaseMetadata::new(
-            scafra_foundation::Phase::BuildTime,
+        metadata: scafra_plan::PhaseMetadata::new(
+            scafra_plan::Phase::BuildTime,
             "nested-artifact",
             0,
             "build.rs:41",

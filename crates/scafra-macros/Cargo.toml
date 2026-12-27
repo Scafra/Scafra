@@ -10,12 +10,26 @@ description = "Procedural macros for the Scafra web framework"
 [lib]
 proc-macro = true
 
+[features]
+default = []
+# Checks queries against the migrations while compiling.
+sql = ["dep:sqlparser"]
+# Routes are called through the table of Subsecond.
+hotpatch = []
+# Checks cron expressions while compiling.
+jobs = ["scafra-plan/schedule"]
+
 [dependencies]
-scafra-foundation.workspace = true
+sqlparser = { workspace = true, optional = true }
+scafra-plan.workspace = true
 scafra-build.workspace = true
 proc-macro2.workspace = true
 quote.workspace = true
+regex-syntax.workspace = true
 syn.workspace = true
 
 [dev-dependencies]
 trybuild = "1"
+
+[package.metadata.docs.rs]
+all-features = true

@@ -407,7 +407,7 @@ mod tests {
         let app = Router::new().route(
             "/keys",
             get(|| async {
-                tokio::time::sleep(Duration::from_millis(150)).await;
+                tokio::time::sleep(Duration::from_secs(30)).await;
                 Response::new(Body::from("{}"))
             }),
         );
@@ -427,7 +427,8 @@ mod tests {
 
         let started = Instant::now();
         assert!(get_key(&cache, &config, "key").await.is_none());
-        assert!(started.elapsed() < Duration::from_millis(100));
+        // Far less than the provider takes, also on a slow computer.
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[tokio::test]
@@ -468,13 +469,14 @@ mod tests {
             },
             ..SecurityConfig::default()
         };
+        let tokens = jwt::Tokens::new(&security.jwt);
         let rotated = signed_token(ROTATED_PRIVATE_KEY);
-        assert!(jwt::validate_jwt(&security, &cache, &rotated)
+        assert!(jwt::validate_jwt(&security.jwt, &tokens, &cache, &rotated)
             .await
             .is_some());
 
         let removed = signed_token(ORIGINAL_PRIVATE_KEY);
-        assert!(jwt::validate_jwt(&security, &cache, &removed)
+        assert!(jwt::validate_jwt(&security.jwt, &tokens, &cache, &removed)
             .await
             .is_none());
     }

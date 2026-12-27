@@ -1,0 +1,12 @@
+*.aot
+*.aot.config
+/spring/run/
+/aspnet-core/bin/
+/aspnet-core/obj/
+/aspnet-core/publish/
+/laravel/vendor/
+/laravel/bootstrap/cache/
+/laravel/public/frankenphp-worker.php
+/laravel/storage/
+/symfony/vendor/
+/symfony/var/

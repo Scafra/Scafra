@@ -1,5 +1,6 @@
-error: bean providers currently require non-generic functions
- --> tests/ui/bean_generic.rs:4:1
+error: the returned type must mention this type, otherwise the graph cannot choose it
+         help: `scafra explain SCF0202` tells more
+ --> tests/ui/bean_generic.rs:4:21
   |
 4 | fn generic_provider<T>() -> String {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                     ^

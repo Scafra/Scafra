@@ -194,7 +194,7 @@ fn config_derive_validates_supported_required_shapes_in_source_order() {
     let error = blank
         .validate()
         .expect_err("whitespace-only strings must fail validation");
-    assert_eq!(error.field, "secret");
+    assert_eq!(error.field, "required.secret");
     assert_eq!(error.message, "must not be blank");
     assert!(!error.to_string().contains("configured-secret"));
 
@@ -207,7 +207,7 @@ fn config_derive_validates_supported_required_shapes_in_source_order() {
     let error = missing
         .validate()
         .expect_err("missing optional values marked required must fail");
-    assert_eq!(error.field, "port");
+    assert_eq!(error.field, "required.port");
     assert_eq!(error.message, "must be present");
 }
 
@@ -261,4 +261,51 @@ fn start_application_after_validation(
 
 fn unique_temp_dir() -> PathBuf {
     std::env::temp_dir().join(format!("scafra-config-test-{}", std::process::id()))
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Config)]
+#[config(prefix = "loans")]
+#[serde(default)]
+struct LoanSettings {
+    #[validate(range(min = 1, max = 365))]
+    days: u64,
+    #[validate(email)]
+    librarian: String,
+    #[validate(nested)]
+    room: Room,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize, Validate)]
+struct Room {
+    #[validate(length(max = 3))]
+    name: String,
+}
+
+impl Default for LoanSettings {
+    fn default() -> Self {
+        Self {
+            days: 14,
+            librarian: "desk@library.test".to_owned(),
+            room: Room::default(),
+        }
+    }
+}
+
+#[test]
+fn the_rules_of_validate_are_checked_for_settings_too() {
+    let loader = |days: &str, name: &str| {
+        ConfigLoader::new()
+            .override_value("loans.days", days)
+            .override_value("loans.room.name", name)
+    };
+    let loans = Settings::<LoanSettings>::load_from(&loader("30", "a1")).unwrap();
+    assert_eq!(loans.days, 30);
+    let error = Settings::<LoanSettings>::load_from(&loader("0", "far too long")).unwrap_err();
+    let report = error.report().join("\n");
+    for line in [
+        "loans.days: must be between 1 and 365",
+        "loans.room: `name` must",
+    ] {
+        assert!(report.contains(line), "{line}\n{report}");
+    }
 }

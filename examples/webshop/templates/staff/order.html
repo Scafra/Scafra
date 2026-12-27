@@ -1,0 +1,11 @@
+{% extends "staff/base.html" %}
+{% block title %}Order {{ order.number() }}{% endblock %}
+{% block main %}
+<h1>Order {{ order.number() }}</h1>
+{% include "staff/message.html" %}
+<p><span class="status {{ order.status.title()|lower }}">{{ order.status.title() }}</span> <span class="quiet">{{ order.date() }}</span></p>
+{% include "order_lines.html" %}
+{% if order.is_paid() %}
+<form method="post" action="/staff/orders/{{ order.id }}/ship"><button>Mark as sent</button></form>
+{% endif %}
+{% endblock %}

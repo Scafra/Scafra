@@ -1,0 +1,26 @@
+{% extends "staff/base.html" %}
+{% block title %}Orders{% endblock %}
+{% block main %}
+<h1>Orders</h1>
+{% include "staff/message.html" %}
+{% if orders.is_empty() %}
+<p>There are no orders yet.</p>
+{% else %}
+<div class="scroll">
+<table>
+<thead><tr><th>Order</th><th>Status</th><th>Customer</th><th>Placed</th><th class="number">Total</th></tr></thead>
+<tbody>
+{% for order in orders %}
+<tr>
+<td><a href="/staff/orders/{{ order.id }}">{{ order.number() }}</a></td>
+<td><span class="status {{ order.status.title()|lower }}">{{ order.status.title() }}</span></td>
+<td>{{ order.name }}</td>
+<td>{{ order.date() }}</td>
+<td class="number">{{ order.total() }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

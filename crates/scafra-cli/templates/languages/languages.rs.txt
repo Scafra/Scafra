@@ -1,0 +1,18 @@
+use scafra::prelude::*;
+use scafra_languages::{LanguageError, Languages, Words};
+
+/// Every language that the application speaks. The first one is for readers
+/// who understand none of them.
+#[provides]
+pub fn languages() -> Result<Languages, LanguageError> {
+    Languages::new([
+        ("en", include_str!("../locales/en.ftl")),
+        ("da", include_str!("../locales/da.ftl")),
+    ])
+}
+
+/// Says hello in the language of the browser.
+#[get("/greetings/{name}")]
+async fn greeting(words: Words, Path(name): Path<String>) -> String {
+    words.text("greeting", [("name", name)])
+}

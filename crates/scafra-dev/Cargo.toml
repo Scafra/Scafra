@@ -1,0 +1,11 @@
+[package]
+name = "scafra-dev"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Containers and error pages for development with Scafra"
+
+[dependencies]
+thiserror.workspace = true

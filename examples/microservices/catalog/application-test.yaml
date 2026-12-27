@@ -1,0 +1,2 @@
+security:
+  bearer_token: only-for-tests

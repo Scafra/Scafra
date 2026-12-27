@@ -1,0 +1,15 @@
+[package]
+name = "orders"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["starter-api"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }
+
+[build-dependencies]
+scafra-build = { path = "../../crates/scafra-build" }

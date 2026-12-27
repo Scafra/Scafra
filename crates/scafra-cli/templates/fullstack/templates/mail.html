@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en">
+<body style="font: 16px/1.5 sans-serif; color: #1c2024; max-width: 34em">
+<p>Hello {{ name }}</p>
+<p>{{ text }}</p>
+{% if let Some((words, address)) = link %}
+<p><a href="{{ address }}">{{ words }}</a></p>
+{% endif %}
+<p>__NAME__</p>
+</body>
+</html>

@@ -1,0 +1,19 @@
+[package]
+name = "scafra-grpc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "gRPC services and clients with tonic, for Scafra applications"
+
+[dependencies]
+http.workspace = true
+scafra = { workspace = true, features = ["web"] }
+serde.workspace = true
+thiserror.workspace = true
+tokio-stream = "0.1"
+tonic = { version = "0.14.11", features = ["tls-ring", "tls-native-roots"] }
+tonic-health = "0.14.11"
+tower.workspace = true
+tracing.workspace = true

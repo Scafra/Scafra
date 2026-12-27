@@ -1,0 +1,15 @@
+[package]
+name = "shop-broken"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Every query here is wrong and must stop the build"
+
+[workspace]
+
+[features]
+answer = []
+inside = []
+
+[dependencies]
+scafra = { path = "../../../crates/scafra", features = ["sqlite", "web"] }

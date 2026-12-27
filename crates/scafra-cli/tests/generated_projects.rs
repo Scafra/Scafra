@@ -127,6 +127,34 @@ fn cli_generates_compiling_optional_capability_projects() {
 }
 
 #[test]
+fn a_new_site_and_a_new_extension_pass_their_own_tests() {
+    let workspace = TestWorkspace::new("own-tests");
+    let target_dir = workspace.root.join("shared-target");
+    for kind in ["fullstack", "extension"] {
+        let project = workspace.root.join(format!("my-{kind}"));
+        run_cli(&["new", project.to_str().unwrap(), "--kind", kind]);
+        for arguments in [
+            &["fmt", "--", "--check"][..],
+            &["test", "--workspace", "--quiet"],
+        ] {
+            let output = Command::new("cargo")
+                .args(arguments)
+                .current_dir(&project)
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .output()
+                .expect("cargo starts");
+            assert!(
+                output.status.success(),
+                "cargo {arguments:?} in {kind}:\n{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        assert!(project.join(".github/workflows/ci.yml").is_file());
+    }
+}
+
+#[test]
 fn cli_preserves_default_and_alias_and_normalizes_package_names() {
     let workspace = TestWorkspace::new("compatibility");
     let target_dir = workspace.root.join("shared-target");
@@ -154,8 +182,8 @@ fn cli_preserves_default_and_alias_and_normalizes_package_names() {
     let manifest = fs::read_to_string(normalized_project.join("Cargo.toml")).unwrap();
     assert!(manifest.contains("name = \"_123_catalog\""));
     assert!(manifest.contains("scafra = { path ="));
-    assert!(!manifest.contains("scafra-build"));
-    assert!(manifest.contains("default-features = false, features = [\"web\"]"));
+    assert!(manifest.contains("scafra-build = { path ="));
+    assert!(manifest.contains("default-features = false, features = [\"mimalloc\", \"web\"]"));
 }
 
 #[test]
@@ -246,9 +274,12 @@ fn explicit_configuration_is_used_outside_the_project_directory() {
     if std::env::var_os("SCFRA_GENERATED_CONFIG_TEST").is_none() {
         return;
     }
+    // Canonical on both sides: the temporary folder of macOS is behind a link.
     assert_eq!(
-        std::env::current_dir().unwrap(),
+        std::env::current_dir().unwrap().canonicalize().unwrap(),
         PathBuf::from(std::env::var_os("EXPECTED_TEST_WORKING_DIRECTORY").unwrap())
+            .canonicalize()
+            .unwrap()
     );
     let (config, profile) = ConfigLoader::new()
         .load_validated_with_profile::<ScafraConfig>()
@@ -263,7 +294,7 @@ fn explicit_configuration_is_used_outside_the_project_directory() {
     let build = Command::new("cargo")
         .args(["test", "--no-run", "--offline", "--manifest-path"])
         .arg(project.join("Cargo.toml"))
-        .args(["--test", "configuration"])
+        .args(["--test", "configuration", "--message-format", "json"])
         .current_dir(&unexpected_directory)
         .env("CARGO_TARGET_DIR", &target_dir)
         .env_remove("SCAFRA_CONFIG_FILE")
@@ -277,7 +308,7 @@ fn explicit_configuration_is_used_outside_the_project_directory() {
         text(&build.stderr)
     );
 
-    let test_binary = generated_test_binary(&target_dir, "configuration");
+    let test_binary = built_test(&build.stdout, "configuration");
     let output = Command::new(&test_binary)
         .args([
             "--exact",
@@ -303,27 +334,15 @@ fn explicit_configuration_is_used_outside_the_project_directory() {
     );
 }
 
-fn generated_test_binary(target_dir: &Path, test_name: &str) -> PathBuf {
-    let dependencies = target_dir.join("debug/deps");
-    for entry in fs::read_dir(&dependencies).unwrap() {
-        let path = entry.unwrap().path();
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                name.starts_with(&format!("{test_name}-"))
-                    && (std::env::consts::EXE_EXTENSION.is_empty() && path.extension().is_none()
-                        || path.extension().and_then(|extension| extension.to_str())
-                            == Some(std::env::consts::EXE_EXTENSION))
-            })
-        {
-            return path;
-        }
-    }
-    panic!(
-        "could not find generated test executable under {}",
-        dependencies.display()
-    );
+/// Where Cargo put the test. Cargo says so itself, because the folders under
+/// `target` differ between versions of Cargo.
+fn built_test(messages: &[u8], test_name: &str) -> PathBuf {
+    text(messages)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|message| message["target"]["name"] == test_name)
+        .find_map(|message| message["executable"].as_str().map(PathBuf::from))
+        .unwrap_or_else(|| panic!("Cargo did not say where the test `{test_name}` is"))
 }
 
 #[test]
@@ -503,7 +522,8 @@ fn cli_reports_destination_write_failure_without_overwriting_parent_file() {
 
     let stderr = text(&output.stderr);
     assert!(
-        stderr.contains("could not inspect destination"),
+        // Windows looks at the file later than the others.
+        stderr.contains("could not"),
         "stderr: {stderr}"
     );
     assert_eq!(fs::read_to_string(parent).unwrap(), "keep me");
@@ -725,7 +745,7 @@ fn generated_project_startup_failure_is_bounded_and_reaped() {
         .current_dir(&project)
         .env("SCAFRA_SERVER_PORT", "18091")
         .env("SCFRA_FAIL_PROVIDER", "1")
-        .env("SCAFRA_DEV_CHILD", "1")
+        .env("SCAFRA_DEV_RELOAD", "false")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

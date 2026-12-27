@@ -1,8 +1,16 @@
 name: CI
 
 on:
+  # A pull request is tested as a pull request; a push to its branch as well
+  # would run everything twice.
   push:
+    branches: [main]
   pull_request:
+
+# A new push makes the run for the one before it useless.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -19,6 +27,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Check compatibility policy
         run: |
@@ -37,13 +48,261 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --all-features --locked
 
+  postgres:
+    name: PostgreSQL ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [14, 15, 16, 17, 18]
+    services:
+      postgres:
+        image: postgres:${{ matrix.version }}
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scafra_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 -uroot -proot" --health-interval 2s --health-retries 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: postgres
+      - name: Run the same tests on PostgreSQL, MySQL and SQLite
+        env:
+          SCAFRA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/scafra_test
+          SCAFRA_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/test
+        run: cargo test -p scafra --features postgres,mysql,sqlite,chrono,jobs --test databases --locked -- --include-ignored
+
+  applications:
+    name: Applications with containers
+    runs-on: ubuntu-latest
+    # One target folder for all of them: what they share is built once.
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@nextest
+      - name: A shop, also as a release build
+        run: cargo test --manifest-path tests/shop/Cargo.toml --locked
+      - name: The same tests in a process each
+        run: cargo nextest run --manifest-path tests/shop/Cargo.toml --bins --locked
+      - name: Every extension
+        run: cargo test --manifest-path tests/extensions/Cargo.toml --locked
+      - name: Logins, rules, sockets and limits
+        run: cargo test --manifest-path tests/portal/Cargo.toml --locked
+      - name: Telemetry, reports, measurements and HTTPS
+        run: cargo test --manifest-path tests/operations/Cargo.toml --locked
+      - name: Login at Keycloak
+        run: cargo test --manifest-path tests/keycloak/Cargo.toml --locked
+      - name: Calls to other services, with failures
+        run: cargo test --manifest-path tests/partners/Cargo.toml --locked
+      - name: Files, keys, SeaORM, gRPC and channels
+        run: |
+          cargo test --manifest-path tests/toolbox/Cargo.toml --locked
+          cargo test --manifest-path tests/guide/Cargo.toml --locked
+          cargo test --manifest-path tests/memory/Cargo.toml --locked
+      - name: Administration pages, flags, language models, and an import that is killed
+        run: cargo test --manifest-path tests/office/Cargo.toml --locked
+      - name: Logins with LDAP and SAML
+        run: cargo test --manifest-path tests/company/Cargo.toml --locked
+      - name: Search by meaning
+        env:
+          SCAFRA_DEV_POSTGRES_IMAGE: pgvector/pgvector:pg17
+        run: |
+          cargo test --manifest-path tests/search/Cargo.toml --locked
+          cargo test --manifest-path tests/search/Cargo.toml --locked --no-default-features --features mysql
+      - name: Messages in memory
+        run: cargo test --manifest-path tests/messages/Cargo.toml --locked
+      - name: Messages through Kafka
+        run: cargo test --manifest-path tests/messages/Cargo.toml --features kafka --locked
+      - name: Messages through NATS
+        run: cargo test --manifest-path tests/messages/Cargo.toml --features nats --locked
+      - name: Messages through RabbitMQ
+        run: cargo test --manifest-path tests/messages/Cargo.toml --features amqp --locked
+      - name: 100 tests with a database each
+        run: cargo test -p orders --locked -- --include-ignored --test-threads=100
+
+  tools:
+    name: What the command writes
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [check-openapi, check-frontend, check-import, check-config-sources, check-kubernetes, check-storage, check-editor, check-install]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --global typescript@5.9
+      # install-action no longer knows kubeconform; the release of its author, checked.
+      - if: matrix.script == 'check-kubernetes'
+        run: |
+          curl -sSfLo kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.7.0/kubeconform-linux-amd64.tar.gz
+          echo "c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3  kubeconform.tar.gz" | sha256sum --check
+          mkdir -p "$HOME/.local/bin" && tar -xzf kubeconform.tar.gz -C "$HOME/.local/bin" kubeconform && rm kubeconform.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - if: matrix.script == 'check-editor'
+        run: rustup component add rust-analyzer
+      - if: matrix.script == 'check-install'
+        run: rustup target add x86_64-unknown-linux-musl && sudo apt-get update && sudo apt-get install --yes musl-tools
+      - run: scripts/${{ matrix.script }}.sh
+
+  restart:
+    name: No call is refused while a new version starts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo build -p scafra-cli --locked
+      - run: python3 scripts/check-dev-restart.py target/debug/scafra
+
+  compatibility:
+    name: Nothing public has gone since the last release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-semver-checks
+      - run: scripts/check-semver.sh
+
+  features:
+    name: Each feature by itself
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - run: scripts/check-dependencies.sh
+      - run: scripts/check-features.sh
+
+  platforms:
+    name: The whole suite on ${{ matrix.system }}
+    runs-on: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04-arm, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Every failure of a platform at once, not one per run.
+      - run: cargo test --workspace --all-features --locked --no-fail-fast
+
+  coverage:
+    name: At least 85 % of the core, data and security is tested
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: scafra_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-retries 30
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -proot" --health-interval 2s --health-retries 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: ". -> target/coverage"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      # The tests start Keycloak and OpenLDAP at their first login, inside a
+      # request. Downloading them there takes longer than a request may.
+      - run: docker pull --quiet keycloak/keycloak:26.4 && docker pull --quiet osixia/openldap:1.5.0
+      - env:
+          SCAFRA_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/scafra_test
+          SCAFRA_TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/test
+        run: scripts/coverage.sh
+
+  examples:
+    name: Example ${{ matrix.example }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [microservices, monolith, multi-module, webshop]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: "examples/${{ matrix.example }} -> target"
+      - run: cargo test --manifest-path examples/${{ matrix.example }}/Cargo.toml --workspace --locked
+
+  documentation:
+    name: The code in the guides, and the website
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: python3 scripts/guide-code.py --check
+      - run: python3 scripts/build-docs.py
+
   consumers:
     name: Consumer ${{ matrix.case }} / Rust ${{ matrix.rust }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        rust: ["1.88.0"]
+        rust: ["1.94.0"]
         case: [minimal, default, config, core, foundation, web, secure-web, jwt, jwks, actuator, scheduler, bootui, standard, all, nested, inventory]
         include:
           - rust: stable
@@ -55,6 +314,11 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.rust }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: consumers
+          cache-targets: false
       - name: Check policy against consumer compiler
         run: python3 scripts/check-api-policy.py --rust "${{ matrix.rust }}"
       - name: Fetch locked registry dependencies

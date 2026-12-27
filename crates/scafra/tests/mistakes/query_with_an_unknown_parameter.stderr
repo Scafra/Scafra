@@ -1,0 +1,6 @@
+error: the query uses `:other`, but the method has no argument with that name
+         help: `scafra explain SCF0302` tells more
+ --> tests/mistakes/query_with_an_unknown_parameter.rs:5:13
+  |
+5 |     #[query("select 1 where 1 = :other")]
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^

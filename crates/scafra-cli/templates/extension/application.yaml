@@ -1,0 +1,4 @@
+# In a debug build the library starts its server in a container. Elsewhere, set
+# SCAFRA_COUNTERS_ADDRESS.
+actuator:
+  endpoints: [health, live, ready]

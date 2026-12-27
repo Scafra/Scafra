@@ -5,24 +5,33 @@ use crate::{
 use scafra_foundation::{Phase, PhaseMetadata, ShutdownPolicy, ShutdownReason};
 use std::{cmp::Ordering, fmt, sync::Arc};
 
+/// When a function of the application runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LifecyclePhase {
+    /// Before the application takes work.
     Startup,
+    /// When the application stops.
     Shutdown,
+    /// While components are created.
     BeanPostProcessing,
 }
 
 /// The observable lifecycle state of an [`Application`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LifecycleState {
+    /// Nothing has started yet.
     Created,
+    /// The application does its work.
     Running,
+    /// The application has ended.
     Stopped,
 }
 
 /// A synchronous lifecycle hook. Async adapters can perform their own async
 /// setup before registering a small synchronous state transition hook.
 pub trait LifecycleHook: Send + Sync + 'static {
+    /// The name in messages. It must be the only one with this name.
     fn name(&self) -> &'static str;
 
     /// Returns stable startup metadata while preserving the original hook
@@ -36,8 +45,10 @@ pub trait LifecycleHook: Send + Sync + 'static {
         )
     }
 
+    /// Runs when the application starts. An error stops it.
     fn on_start(&self, context: &ApplicationContext) -> Result<(), String>;
 
+    /// Runs when the application stops.
     fn on_shutdown(&self, context: &ApplicationContext) -> Result<(), String>;
 }
 
@@ -48,16 +59,19 @@ pub struct ApplicationContext {
 }
 
 impl ApplicationContext {
+    /// A context with these components.
     pub fn new(metadata: impl IntoIterator<Item = ComponentMetadata>) -> Self {
         Self {
             metadata: metadata.into_iter().collect(),
         }
     }
 
+    /// The components, sorted by name.
     pub fn metadata(&self) -> &[ComponentMetadata] {
         &self.metadata
     }
 
+    /// A context with the components that were registered while linking.
     pub fn discover() -> Self {
         Self::new(
             inventory::iter::<ComponentRegistration>().map(|component| ComponentMetadata {
@@ -93,6 +107,7 @@ impl fmt::Debug for Application {
 }
 
 impl Application {
+    /// An application that has not started.
     pub fn new(context: ApplicationContext) -> Self {
         Self {
             context,
@@ -101,19 +116,24 @@ impl Application {
         }
     }
 
+    /// What the application consists of.
     pub fn context(&self) -> &ApplicationContext {
         &self.context
     }
 
+    /// How far the application has come.
     pub fn state(&self) -> LifecycleState {
         self.state
     }
 
+    /// Adds something that runs at the start and the stop.
     pub fn with_hook(mut self, hook: impl LifecycleHook + 'static) -> Self {
         self.hooks.push(Box::new(hook));
         self
     }
 
+    /// Runs what belongs to the start. After an error, what was started is
+    /// closed.
     pub fn start(&mut self) -> Result<(), ScafraError> {
         if self.state != LifecycleState::Created {
             return Err(ScafraError::InvalidLifecycle {
@@ -180,6 +200,7 @@ impl Application {
         Ok(())
     }
 
+    /// Runs what belongs to the stop, in the opposite order of the start.
     pub fn shutdown(&mut self) -> Result<(), ScafraError> {
         self.shutdown_with(
             ShutdownReason::ApplicationRequest,
@@ -187,6 +208,7 @@ impl Application {
         )
     }
 
+    /// Stops, and says why and whether to go on after a failure.
     pub fn shutdown_with(
         &mut self,
         reason: ShutdownReason,

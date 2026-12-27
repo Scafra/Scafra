@@ -1,0 +1,6 @@
+error: the first argument is the work, for example `report: &MakeReport`
+         help: `scafra explain SCF0218` tells more
+ --> tests/mistakes/job_without_a_value.rs:4:1
+  |
+4 | async fn send() {}
+  | ^^^^^^^^^^^^^^^

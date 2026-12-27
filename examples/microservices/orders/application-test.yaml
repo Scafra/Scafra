@@ -1,0 +1,8 @@
+security:
+  bearer_token: only-for-tests
+clients:
+  catalog:
+    # Nothing leaves the process in a test.
+    url: http://catalog.test
+    bearer: token-of-the-catalog
+    retries: 0

@@ -17,19 +17,24 @@ pub(crate) fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<
         ));
     }
 
-    let input = syn::parse::<DeriveInput>(item)?;
+    let mut input = syn::parse::<DeriveInput>(item)?;
+    let qualifiers = crate::parse::take_qualifiers(&mut input)?;
     let ident = &input.ident;
     crate::parse::reject_generics(&input.generics)?;
-    let data = match &input.data {
-        Data::Struct(data) => data,
-        _ => {
-            return Err(Error::new_spanned(
+    let data =
+        match &input.data {
+            Data::Struct(data) => data,
+            _ => return Err(Error::new_spanned(
                 &input,
-                "controller can only be applied to a struct",
-            ))
-        }
-    };
-    let (parameters, construction) = crate::parse::constructor_parts(data)?;
+                "`#[controller]` belongs on a struct; its routes are in an `impl` with `#[routes]`",
+            )),
+        };
+    let state = data
+        .fields
+        .iter()
+        .map(scafra_build::is_state_field)
+        .collect::<Vec<_>>();
+    let (parameters, construction) = crate::parse::constructor_parts(data, &state)?;
     let default_impl = if matches!(data.fields, syn::Fields::Unit)
         && !crate::parse::has_default_derive(&input.attrs)
     {
@@ -43,16 +48,21 @@ pub(crate) fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<
     };
     let policy = arguments.policy.to_tokens();
     let prefix = &arguments.prefix;
+    let version = arguments.version;
+    let input = crate::parse::without_state_markers(&input);
     Ok(quote! {
         ::scafra::__scafra_require_web! {
         #input
+        #qualifiers
 
         impl ::scafra::web::ControllerPrefix for #ident {
             const PREFIX: &'static str = #prefix;
+            const VERSION: u32 = #version;
             const AUTHORIZATION_POLICY: ::scafra::web::AuthorizationPolicy = #policy;
         }
 
         impl #ident {
+            /// Used by the generated code, and by tests that make it by hand.
             pub fn new(#parameters) -> Self {
                 #construction
             }
@@ -75,6 +85,7 @@ pub(crate) fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<
 
 struct ControllerArgs {
     prefix: LitStr,
+    version: u32,
     policy: PolicyArgs,
 }
 
@@ -82,15 +93,32 @@ impl Parse for ControllerArgs {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
         let prefix = input.parse()?;
         let mut policy = PolicyArgs::default();
+        let mut version = 0;
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
             if input.is_empty() {
                 break;
             }
+            if input.peek(Ident) && input.peek2(Token![=]) {
+                let option: Ident = input.parse()?;
+                if option == "version" {
+                    input.parse::<Token![=]>()?;
+                    version = crate::route::version_number(&input.parse()?)?;
+                    continue;
+                }
+                return Err(Error::new_spanned(
+                    option,
+                    "unknown controller option; expected `version = 1`, `public`, `authenticated`, `roles(...)` or `scopes(...)`",
+                ));
+            }
             policy.parse_entry(input)?;
         }
         policy.finish()?;
-        Ok(Self { prefix, policy })
+        Ok(Self {
+            prefix,
+            version,
+            policy,
+        })
     }
 }
 
@@ -149,7 +177,7 @@ impl PolicyArgs {
         if self.explicit_mode == Some(PolicyMode::Public) && has_requirements {
             return Err(Error::new(
                 proc_macro2::Span::call_site(),
-                "a public controller cannot also require roles or scopes",
+                "a public controller cannot also require roles or scopes; remove `public` or the roles",
             ));
         }
         if has_requirements && self.explicit_mode.is_none() {

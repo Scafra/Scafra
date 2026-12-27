@@ -1,0 +1,49 @@
+[package]
+name = "scafra-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Repositories, transactions and migrations for Scafra on PostgreSQL, MySQL and SQLite"
+
+[features]
+default = []
+# Databases. Without an explicit choice in the code the first of these that is
+# selected is used.
+postgres = ["sqlx/postgres", "sea-orm?/sqlx-postgres"]
+mysql = ["sqlx/mysql", "sea-orm?/sqlx-mysql"]
+sqlite = ["sqlx/sqlite-bundled", "sqlx/sqlite-unlock-notify", "sea-orm?/sqlx-sqlite"]
+# Translates database errors into HTTP responses.
+web = ["dep:scafra-web", "dep:form_urlencoded"]
+openapi = ["dep:schemars", "scafra-web?/openapi"]
+uuid = ["sqlx/uuid", "dep:uuid"]
+chrono = ["sqlx/chrono", "dep:chrono"]
+# Exact numbers, such as money. Not for SQLite, which does not have them.
+decimal = ["sqlx/rust_decimal", "dep:rust_decimal"]
+# Lets `?` turn the errors of SeaORM into `DataError`.
+seaorm = ["dep:sea-orm"]
+
+[dependencies]
+async-trait.workspace = true
+chrono = { workspace = true, optional = true }
+rust_decimal = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+form_urlencoded = { version = "1", optional = true }
+scafra-foundation = { workspace = true, features = ["clock"] }
+scafra-web = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+scafra-core.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[package.metadata.docs.rs]
+all-features = true

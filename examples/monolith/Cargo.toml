@@ -1,0 +1,21 @@
+[package]
+name = "course-booking"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Courses, bookings and invoices in one application"
+
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["actuator", "chrono", "devui", "jobs", "mimalloc", "openapi", "security", "sqlite", "web"] }
+scafra-mail = { path = "../../crates/scafra-mail" }
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }
+serde_json = "1"
+
+[build-dependencies]
+scafra-build = { path = "../../crates/scafra-build" }

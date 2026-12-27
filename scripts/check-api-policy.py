@@ -47,6 +47,10 @@ def read_inputs(root=ROOT):
     packages = {}
     for member in workspace['workspace']['members']:
         manifest = tomllib.loads((root / member / 'Cargo.toml').read_text())
+        # Examples and test applications are not published, so they are not
+        # part of the compatibility contract.
+        if manifest['package'].get('publish') is False:
+            continue
         packages[manifest['package']['name']] = manifest
     return contract, workspace, packages
 

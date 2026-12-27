@@ -1,11 +1,20 @@
 use crate::errors::ConfigError;
 use std::collections::BTreeMap;
-pub(crate) const SOURCE_EXTENSIONS: [&str; 3] = ["yaml", "yml", "properties"];
+pub(crate) const SOURCE_EXTENSIONS: [&str; 4] = ["yaml", "yml", "toml", "properties"];
 
 pub(crate) fn validate_profile(profile: Option<&str>) -> Result<(), ConfigError> {
-    let Some(profile) = profile else {
-        return Ok(());
-    };
+    match profile {
+        Some(profiles) => profile_names(profiles).try_for_each(validate_profile_name),
+        None => Ok(()),
+    }
+}
+
+/// `prod,eu` selects two profiles. Later ones win.
+pub(crate) fn profile_names(profiles: &str) -> impl Iterator<Item = &str> {
+    profiles.split(',').map(str::trim)
+}
+
+fn validate_profile_name(profile: &str) -> Result<(), ConfigError> {
     if profile.is_empty()
         || profile == "."
         || profile == ".."
@@ -32,6 +41,39 @@ pub(crate) fn parse_yaml(path: &str, source: &str) -> Result<serde_yaml::Value, 
             .unwrap_or_default(),
         message: "invalid syntax",
     })
+}
+
+/// Reads TOML into the same tree as YAML, so every later rule applies to both.
+pub(crate) fn parse_toml(path: &str, source: &str) -> Result<serde_yaml::Value, ConfigError> {
+    fn convert(value: toml::Value) -> serde_yaml::Value {
+        match value {
+            toml::Value::String(text) => text.into(),
+            toml::Value::Integer(number) => number.into(),
+            toml::Value::Float(number) => number.into(),
+            toml::Value::Boolean(flag) => flag.into(),
+            toml::Value::Datetime(time) => time.to_string().into(),
+            toml::Value::Array(items) => items.into_iter().map(convert).collect(),
+            toml::Value::Table(table) => serde_yaml::Value::Mapping(
+                table
+                    .into_iter()
+                    .map(|(key, value)| (key.into(), convert(value)))
+                    .collect(),
+            ),
+        }
+    }
+    let table = source.parse::<toml::Table>().map_err(|error| {
+        let line = error
+            .span()
+            .and_then(|span| source.get(..span.start))
+            .map(|before| before.matches('\n').count() + 1);
+        ConfigError::Parse {
+            path: path.to_owned(),
+            kind: "TOML",
+            location: line.map_or_else(String::new, |line| format!(" at line {line}")),
+            message: "invalid syntax",
+        }
+    })?;
+    Ok(convert(toml::Value::Table(table)))
 }
 
 pub(crate) fn merge_properties(

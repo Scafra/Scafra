@@ -1,4 +1,7 @@
-use scafra::prelude::*;
+use crate::first::Shared;
+use scafra::bean;
 
-#[service]
-pub struct Shared;
+#[bean]
+pub fn shared() -> Shared {
+    Shared
+}

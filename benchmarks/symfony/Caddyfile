@@ -1,0 +1,21 @@
+{
+	admin off
+	auto_https off
+	log {
+		level WARN
+	}
+	frankenphp {
+		worker {
+			file ./public/index.php
+			num {$WORKERS:4}
+		}
+	}
+}
+
+http://127.0.0.1:8080 {
+	root public/
+	php_server {
+		try_files {path} index.php
+		file_server off
+	}
+}

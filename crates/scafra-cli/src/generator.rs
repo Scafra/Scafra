@@ -9,22 +9,49 @@ use std::{
 use anyhow::{Context, Result};
 
 use crate::{
+    ci::{Ci, Database},
     cli::{ApplicationKind, Capability},
     filesystem::{ensure_destination_available, package_name},
+    frontend::Frontend,
     templates::{template_files, STANDARD_DIRECTORIES},
 };
+
+/// What an AI agent has to know to work on the application.
+const AGENTS: &str = include_str!("../templates/AGENTS.md");
 
 pub(crate) fn create_project(
     path: &Path,
     kind: ApplicationKind,
     features: &[Capability],
+    ci: Ci,
+    frontend: Option<Frontend>,
 ) -> Result<()> {
     ensure_destination_available(path)?;
     let package_name = package_name(path)?;
-    let files = template_files(path, &package_name, kind, features)?;
+    let mut files = template_files(path, &package_name, kind, features)?;
+    if kind != ApplicationKind::Extension {
+        files.push(("AGENTS.md", AGENTS.to_owned()));
+    }
+    files.extend(ci.file(database(kind, features)));
+    if let Some(frontend) = frontend {
+        files.extend(frontend.files(&package_name));
+        for (name, text) in &mut files {
+            if *name == "README.md" {
+                text.push_str(crate::frontend::README);
+            }
+        }
+    }
     let staging = StagingDirectory(Some(create_staging_directory(path)?));
 
-    populate_project(staging.path(), &files)?;
+    let directories = match kind {
+        ApplicationKind::Crud
+        | ApplicationKind::Fullstack
+        | ApplicationKind::Worker
+        | ApplicationKind::Cli
+        | ApplicationKind::Extension => &[],
+        _ => STANDARD_DIRECTORIES,
+    };
+    populate_project(staging.path(), directories, &files)?;
 
     ensure_destination_available(path)?;
     publish_staging_directory(staging.path(), path).with_context(|| {
@@ -36,12 +63,41 @@ pub(crate) fn create_project(
     })?;
     staging.persist();
 
+    if kind == ApplicationKind::Extension {
+        println!("Created a Scafra extension in {}", path.display());
+        println!("\nNext:\n  cd {}\n  cargo test --workspace", path.display());
+        return Ok(());
+    }
     println!(
         "Created {} Scafra application in {}",
         kind.as_str(),
         path.display()
     );
+    println!("\nNext:\n  cd {}\n  scafra dev", path.display());
+    if kind == ApplicationKind::Crud {
+        println!("\nScafra starts PostgreSQL in a container. `scafra doctor` checks your tools.");
+    }
+    if frontend.is_some() {
+        println!(
+            "\nThe pages: cd {}/frontend && npm install && npm run dev",
+            path.display()
+        );
+    }
+    if kind == ApplicationKind::Fullstack {
+        println!("\nMail is not sent while you develop. Read it at http://127.0.0.1:8080/_scafra.");
+    }
     Ok(())
+}
+
+/// The database that the tests of a new project use.
+fn database(kind: ApplicationKind, features: &[Capability]) -> Database {
+    if kind == ApplicationKind::Crud || features.contains(&Capability::Postgres) {
+        Database::Postgres
+    } else if features.contains(&Capability::Mysql) {
+        Database::Mysql
+    } else {
+        Database::None
+    }
 }
 
 #[cfg(any(
@@ -62,6 +118,7 @@ pub(crate) fn publish_staging_directory(staging: &Path, destination: &Path) -> s
 }
 
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "the only call that never replaces a directory")]
 pub(crate) fn publish_staging_directory(staging: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileW;
@@ -96,8 +153,13 @@ pub(crate) fn publish_staging_directory(staging: &Path, destination: &Path) -> s
     fs::rename(staging, destination)
 }
 
-fn populate_project(path: &Path, files: &[(&'static str, String)]) -> Result<()> {
-    for directory in STANDARD_DIRECTORIES {
+fn populate_project(
+    path: &Path,
+    directories: &[&str],
+    files: &[(&'static str, String)],
+) -> Result<()> {
+    fs::create_dir_all(path).with_context(|| format!("could not create {}", path.display()))?;
+    for directory in directories {
         fs::create_dir_all(path.join(directory))
             .with_context(|| format!("could not create {}/{}", path.display(), directory))?;
     }

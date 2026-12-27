@@ -22,6 +22,13 @@ jobs:
   publish:
     name: Publish workspace crates
     runs-on: ubuntu-latest
+    # crates.io trusts this workflow in this environment, and nothing else.
+    environment: crates-io
+    permissions:
+      contents: write # the release at GitHub
+      id-token: write # says to crates.io and to Sigstore which workflow this is
+      attestations: write
+      artifact-metadata: write
     steps:
       - name: Check out release tag
         uses: actions/checkout@v4
@@ -83,47 +90,150 @@ jobs:
         shell: bash
         run: |
           packages=(
+            scafra-dev
+            scafra-scheduler
+            scafra-openapi
+            scafra-grpc-build
+            scafra-plan
             scafra-foundation
             scafra-core
             scafra-actuator
-            scafra-scheduler
             scafra-security
             scafra-config
+            scafra-telemetry
+            scafra-devui
             scafra-web
+            scafra-data
+            scafra-jobs
             scafra-build
             scafra-macros
             scafra-bootui
             scafra-cli
             scafra
+            scafra-session
+            scafra-security-oidc
+            scafra-views
+            scafra-mail
+            scafra-cache
+            scafra-channels
+            scafra-redis
+            scafra-client
+            scafra-config-aws
+            scafra-config-azure
+            scafra-config-google
+            scafra-config-vault
+            scafra-data-seaorm
+            scafra-grpc
+            scafra-keys
+            scafra-messaging
+            scafra-messaging-amqp
+            scafra-messaging-kafka
+            scafra-messaging-nats
+            scafra-notifications
+            scafra-proxy
+            scafra-storage
+            scafra-graphql
+            scafra-languages
+            scafra-mcp
+            scafra-admin
+            scafra-ai
+            scafra-batch
+            scafra-flags
+            scafra-security-ldap
+            scafra-security-saml
           )
           for package in "${packages[@]}"; do
             cargo package --package "$package" --locked --allow-dirty --list >/dev/null
           done
 
+      - name: Check for known vulnerabilities and licences
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+      - name: Make the packages and the list of their parts
+        shell: bash
+        run: |
+          mkdir release
+          cargo package --workspace --locked --allow-dirty --no-verify
+          cp target/package/*.crate release/
+          python3 scripts/sbom.py > release/scafra.cdx.json
+          (cd release && sha256sum * > SHA256SUMS)
+
+      - name: Prove where the packages were built
+        uses: actions/attest@v4
+        with:
+          subject-path: release/*.crate
+
+      - name: Prove what is in them
+        uses: actions/attest@v4
+        with:
+          subject-path: release/*.crate
+          sbom-path: release/scafra.cdx.json
+
+      - name: Ask crates.io for a token that lasts for minutes
+        id: crates-io
+        uses: rust-lang/crates-io-auth-action@v1
+
       - name: Publish crates in dependency order
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
-          test -n "$CARGO_REGISTRY_TOKEN" || {
-            echo "Repository secret CRATES_IO_TOKEN is required" >&2
-            exit 1
-          }
-
           packages=(
+            scafra-dev
+            scafra-scheduler
+            scafra-openapi
+            scafra-grpc-build
+            scafra-plan
             scafra-foundation
             scafra-core
             scafra-actuator
-            scafra-scheduler
             scafra-security
             scafra-config
+            scafra-telemetry
+            scafra-devui
             scafra-web
+            scafra-data
+            scafra-jobs
             scafra-build
             scafra-macros
             scafra-bootui
             scafra-cli
             scafra
+            scafra-session
+            scafra-security-oidc
+            scafra-views
+            scafra-mail
+            scafra-cache
+            scafra-channels
+            scafra-redis
+            scafra-client
+            scafra-config-aws
+            scafra-config-azure
+            scafra-config-google
+            scafra-config-vault
+            scafra-data-seaorm
+            scafra-grpc
+            scafra-keys
+            scafra-messaging
+            scafra-messaging-amqp
+            scafra-messaging-kafka
+            scafra-messaging-nats
+            scafra-notifications
+            scafra-proxy
+            scafra-storage
+            scafra-graphql
+            scafra-languages
+            scafra-mcp
+            scafra-admin
+            scafra-ai
+            scafra-batch
+            scafra-flags
+            scafra-security-ldap
+            scafra-security-saml
           )
           wait_for_index() {
             local package="$1"
@@ -146,3 +256,62 @@ jobs:
             cargo publish --package "$package" --locked --allow-dirty
             wait_for_index "$package"
           done
+
+      - name: Put the packages, their list and their sums at the release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes
+
+  command:
+    name: The command for ${{ matrix.target }}
+    needs: publish
+    if: github.event_name == 'push'
+    runs-on: ${{ matrix.system }}
+    permissions:
+      contents: write # adds the files to the release
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, system: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-musl, system: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, system: macos-15 }
+          - { target: aarch64-apple-darwin, system: macos-15 }
+          - { target: x86_64-pc-windows-msvc, system: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes musl-tools
+      - run: cargo build --release --locked -p scafra-cli --target ${{ matrix.target }}
+      - name: Pack it with its sum
+        id: pack
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir pack && cd pack
+          if [ "$RUNNER_OS" = Windows ]; then
+            file=scafra-$TARGET.zip
+            7z a "$file" "../target/$TARGET/release/scafra.exe"
+          else
+            file=scafra-$TARGET.tar.gz
+            tar -czf "$file" -C "../target/$TARGET/release" scafra
+          fi
+          if [ "$RUNNER_OS" = macOS ]; then shasum -a 256 "$file"; else sha256sum "$file"; fi > "$file.sha256"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+      - name: Prove where it was built
+        uses: actions/attest@v4
+        with:
+          subject-path: pack/${{ steps.pack.outputs.file }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" pack/*

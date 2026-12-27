@@ -1,0 +1,23 @@
+[package]
+name = "__NAME__"
+version = "0.1.0"
+edition = "2021"
+description = "Connects Scafra applications to a service"
+
+[workspace]
+members = ["example"]
+
+[workspace.dependencies]
+__SCAFRA__
+
+[features]
+default = ["web"]
+# `?` turns an error of this library into the answer of a route.
+web = ["scafra/web"]
+
+[dependencies]
+scafra = { workspace = true, features = ["worker"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "net", "sync", "time"] }

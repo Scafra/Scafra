@@ -1,0 +1,30 @@
+[package]
+name = "scafra-flags"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Feature flags that change while a Scafra application runs"
+
+[features]
+default = []
+# Keeps what is changed while the application runs in its main database, so that
+# every instance has it.
+database = ["scafra/data"]
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["database", "scafra/sqlite"]
+
+[dependencies]
+chrono.workspace = true
+inventory.workspace = true
+scafra = { workspace = true, features = ["security"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

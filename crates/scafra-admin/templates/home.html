@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+{% if counts.is_empty() %}<p class="quiet">Choose a page in the menu.</p>{% endif %}
+<ul class="cards">
+{% for card in counts %}<li><a href="{{ card.address }}"><strong>{{ card.count }}</strong> {{ card.title }}</a></li>{% endfor %}
+</ul>
+{% endblock %}

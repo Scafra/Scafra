@@ -37,6 +37,7 @@ async fn internal_error_redaction_holds_when_backtraces_are_enabled() {
         init_runtime_logging(&LoggingConfig {
             level: LogLevel::Trace,
             backtrace: BacktraceMode::Errors,
+            ..LoggingConfig::default()
         });
         AppError::Internal(secret.to_owned()).into_response()
     });

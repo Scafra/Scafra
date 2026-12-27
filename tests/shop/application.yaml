@@ -1,0 +1,6 @@
+data:
+  url: "sqlite::memory:"
+  migrate: true
+  databases:
+    reporting:
+      url: "sqlite::memory:"

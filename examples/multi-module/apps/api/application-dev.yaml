@@ -1,0 +1,8 @@
+# Only for your own computer. Both programs use the same file.
+data:
+  databases:
+    hours:
+      url: sqlite://../hours.db
+security:
+  basic:
+    password: office

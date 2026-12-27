@@ -1,0 +1,5 @@
+scafra:
+  profiles:
+    active: dev # production: SCAFRA_PROFILE=production
+invoicing:
+  round_up_to_minutes: 15

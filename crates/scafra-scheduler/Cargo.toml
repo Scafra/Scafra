@@ -7,7 +7,12 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Configurable scheduled tasks for Scafra applications"
 
+[features]
+# Describes the configuration for editors.
+schema = ["dep:schemars"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 inventory.workspace = true
 serde.workspace = true
 tokio.workspace = true
@@ -18,3 +23,6 @@ thiserror.workspace = true
 serde_yaml.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

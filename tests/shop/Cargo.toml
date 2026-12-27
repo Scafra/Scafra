@@ -1,0 +1,18 @@
+[package]
+name = "shop"
+version = "1.2.3"
+edition = "2021"
+publish = false
+description = "Uses a database without a server"
+
+# Not a member of the workspace above: its programs use PostgreSQL, and Cargo
+# would give this one the features of all of them.
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["sqlite", "openapi", "actuator", "chrono", "jobs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }

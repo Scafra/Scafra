@@ -1,0 +1,18 @@
+[package]
+name = "scafra-messaging-nats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "NATS JetStream for the messages of Scafra applications"
+
+[dependencies]
+async-trait.workspace = true
+async-nats = { version = "0.53", default-features = false, features = ["jetstream", "nkeys", "nuid", "ring", "server_2_10"] }
+futures-util = { version = "0.3", default-features = false }
+scafra = { workspace = true, features = ["worker"] }
+scafra-messaging.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true

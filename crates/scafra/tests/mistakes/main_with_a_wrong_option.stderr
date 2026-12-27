@@ -1,0 +1,6 @@
+error: unknown scafra::main option; expected config_loader, layer, modules(...), worker or cli
+         help: `scafra explain SCF0204` tells more
+ --> tests/mistakes/main_with_a_wrong_option.rs:1:16
+  |
+1 | #[scafra::main(port = 80)]
+  |                ^^^^

@@ -1,4 +1,5 @@
-error: unknown scafra::main option; expected config_loader
+error: unknown scafra::main option; expected config_loader, layer, modules(...), worker or cli
+         help: `scafra explain SCF0204` tells more
  --> tests/ui/main_unknown_option.rs:2:27
   |
 2 |     #[scafra_macros::main(loader = configured_loader)]

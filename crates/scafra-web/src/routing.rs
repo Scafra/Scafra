@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::{extract::DefaultBodyLimit, Router};
+use futures_util::FutureExt;
 use tower_http::trace::TraceLayer;
 
 use crate::{errors::WebError, registration::ControllerRegistration};
@@ -24,15 +25,42 @@ pub fn join_paths(prefix: &str, path: &str) -> String {
 /// Selected integrations and common HTTP middleware settings.
 #[derive(Debug, Clone)]
 pub struct RouterOptions {
+    /// What is under `/actuator`.
     #[cfg(feature = "actuator")]
     pub actuator: ActuatorConfig,
+    /// Who may use the routes.
     #[cfg(feature = "security")]
     pub security: scafra_security::SecurityConfig,
+    /// How long a request may take.
     pub request_timeout: Option<Duration>,
     /// Global hard ceiling, also applied to raw/streamed bodies.
     pub max_request_body_bytes: usize,
     /// Settings consumed by Scafra's managed connection server.
     pub connection: crate::ConnectionOptions,
+    /// Metrics, readiness and health checks of the application.
+    pub runtime: std::sync::Arc<scafra_foundation::AppRuntime>,
+    /// Writes errors as `application/problem+json`. Managed composition only.
+    pub problem_details: bool,
+    /// Adds browser protection headers. Managed composition only.
+    pub security_headers: bool,
+    /// Compresses responses when the client accepts it. Managed composition only.
+    pub compression: bool,
+    /// Lets other sites call the application. Managed composition only.
+    pub cors: Option<tower_http::cors::CorsLayer>,
+    /// Origins of pages that may open web sockets, besides the application's own.
+    pub socket_origins: Vec<String>,
+    /// Limits every address, before anything else looks at the request.
+    /// Managed composition only.
+    pub rate_limit: Option<crate::RateLimit>,
+    /// Proxies that are believed when they name the client.
+    pub trusted_proxies: Vec<crate::Network>,
+    /// Middleware around all routes, inside Scafra's own layers.
+    pub customize: Option<fn(Router) -> Router>,
+    /// How versions of the API are chosen. Managed composition only.
+    pub versioning: crate::Versioning,
+    /// Where the OpenAPI document is, if anywhere.
+    #[cfg(feature = "openapi")]
+    pub documentation: Option<crate::Documentation>,
 }
 impl Default for RouterOptions {
     fn default() -> Self {
@@ -44,10 +72,23 @@ impl Default for RouterOptions {
             request_timeout: Some(Duration::from_secs(30)),
             max_request_body_bytes: 1_048_576,
             connection: Default::default(),
+            runtime: Default::default(),
+            problem_details: false,
+            security_headers: false,
+            compression: false,
+            cors: None,
+            socket_origins: Vec::new(),
+            rate_limit: None,
+            trusted_proxies: Vec::new(),
+            customize: None,
+            versioning: Default::default(),
+            #[cfg(feature = "openapi")]
+            documentation: None,
         }
     }
 }
 impl RouterOptions {
+    /// Whether the options can be used together.
     pub fn validate(&self) -> Result<(), WebError> {
         crate::limits::validate_body_limit(self.max_request_body_bytes)?;
         if self
@@ -63,11 +104,54 @@ impl RouterOptions {
     }
 }
 
+/// What extensions put around the routes. The first one is the innermost.
+#[derive(Clone, Default)]
+pub struct OuterLayers(pub Vec<std::sync::Arc<dyn Fn(Router) -> Router + Send + Sync>>);
+
+type Answer =
+    std::pin::Pin<Box<dyn std::future::Future<Output = axum::response::Response> + Send + 'static>>;
+
+/// Answers the requests that no route takes, in place of `404` and `405`. An
+/// extension shares one. It knows who is calling, and refuses nobody.
+#[derive(Clone)]
+pub struct Fallback(std::sync::Arc<dyn Fn(axum::extract::Request) -> Answer + Send + Sync>);
+
+impl std::fmt::Debug for Fallback {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Fallback").finish_non_exhaustive()
+    }
+}
+
+impl Fallback {
+    /// Answers what no route answers.
+    pub fn new<F, Fut>(answer: F) -> Self
+    where
+        F: Fn(axum::extract::Request) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = axum::response::Response> + Send + 'static,
+    {
+        Self(std::sync::Arc::new(move |request| {
+            Box::pin(answer(request))
+        }))
+    }
+
+    fn install(self, router: Router) -> Router {
+        let answer = axum::routing::any(move |request| (self.0)(request));
+        #[cfg(feature = "security")]
+        let answer = answer.layer(axum::middleware::from_fn(scafra_security::recognise_caller));
+        let other_method = answer.clone();
+        router
+            .method_not_allowed_fallback(move |request: axum::extract::Request| {
+                tower::ServiceExt::oneshot(other_method.clone(), request)
+            })
+            .fallback_service(answer)
+    }
+}
+
 /// A validated router whose middleware has already been installed.
 ///
 /// Use the finalized serving APIs to avoid reapplying global security. The
 /// wrapper cannot be constructed from an unchecked Axum router.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct FinalizedRouter {
     pub(crate) router: Router,
     pub(crate) connection: crate::ConnectionOptions,
@@ -78,6 +162,23 @@ impl FinalizedRouter {
     /// Passing it to a legacy Scafra serving API reapplies global middleware.
     pub fn into_router(self) -> Router {
         self.router
+    }
+
+    /// For the test support of the facade: the same connection settings around
+    /// another router.
+    #[doc(hidden)]
+    pub fn map(self, change: impl FnOnce(Router) -> Router) -> Self {
+        Self {
+            router: change(self.router),
+            connection: self.connection,
+        }
+    }
+
+    /// Answers with HTTPS only.
+    #[cfg(feature = "tls")]
+    pub fn with_tls(mut self, tls: crate::tls::Tls) -> Self {
+        self.connection.tls = Some(tls);
+        self
     }
 
     /// Nests the finalized router without reinstalling middleware or policy lookup.
@@ -106,16 +207,61 @@ pub fn finish_managed_router(
     validate_authorization_metadata(&policies)?;
     #[cfg(feature = "security")]
     validate_security_config(&options.security, &policies)?;
+    #[cfg(feature = "security")]
+    if options.security.enabled
+        && options.security.session.enabled
+        && options
+            .runtime
+            .get::<scafra_security::Authenticators>()
+            .is_none()
+    {
+        return Err(security_configuration_error(
+            "`security.session.enabled` needs the crate `scafra-session`; add it with `scafra add sessions`",
+        ));
+    }
     #[cfg(not(feature = "security"))]
     if policies.iter().any(policy_requires_security) {
         return Err(security_configuration_error(
             "protected routes require the security Cargo feature",
         ));
     }
-    #[cfg(feature = "security")]
-    let router = scafra_security::context_layer(router, options.security.clone());
+    #[cfg(feature = "openapi")]
+    let router = match &options.documentation {
+        Some(documentation) => router.merge(guard_axum_router(crate::docs::router(
+            documentation,
+            routes,
+            &options.versioning,
+        )?)),
+        None => router,
+    };
+    let router = match crate::assets::router(routes) {
+        // A route of the application under `/static` wins over all files.
+        Some(assets)
+            if !routes
+                .iter()
+                .any(|route| join_paths(route.prefix, route.path).starts_with("/static/")) =>
+        {
+            router.merge(assets)
+        }
+        _ => router,
+    };
+    let router = match options.runtime.get::<Fallback>() {
+        Some(fallback) => fallback.install(router),
+        None => router,
+    };
+    let layers = options.runtime.get::<OuterLayers>().unwrap_or_default();
+    let router = layers.0.iter().fold(router, |router, layer| layer(router));
+    let router = match options.customize {
+        Some(customize) => customize(router),
+        None => router,
+    };
+    let exceptions = crate::limits::Exceptions::of(routes);
     Ok(FinalizedRouter {
-        router: http_middleware(router, options),
+        router: crate::versioning::install(
+            crate::stack::install(router, options, exceptions),
+            routes,
+            &options.versioning,
+        ),
         connection: options.connection.clone(),
     })
 }
@@ -135,24 +281,53 @@ pub fn guard_axum_router(router: Router) -> Router {
 
 /// Generated route guard; policy identity is attached to the selected handler.
 #[doc(hidden)]
-pub async fn authorize_route(
-    request: axum::http::Request<axum::body::Body>,
-    next: axum::middleware::Next,
+pub fn route_guard(
     policy: scafra_foundation::RouteAuthorizationMetadata,
-) -> axum::response::Response {
+) -> impl tower::Layer<
+    axum::routing::Route,
+    Service = impl tower::Service<
+        axum::extract::Request,
+        Response = axum::response::Response,
+        Error = std::convert::Infallible,
+        Future = impl Send,
+    > + Clone
+                  + Send
+                  + Sync
+                  + 'static,
+> + Clone
+       + Send
+       + Sync
+       + 'static {
+    tower::layer::layer_fn(move |route: axum::routing::Route| {
+        tower::service_fn(move |request: axum::extract::Request| {
+            let route = route.clone();
+            let next = |request| crate::stack::run(route, request);
+            authorize_route(request, next, policy).map(Ok)
+        })
+    })
+}
+
+/// What [`route_guard`] does with one request.
+#[doc(hidden)]
+pub fn authorize_route<F: std::future::Future<Output = axum::response::Response>>(
+    request: axum::extract::Request,
+    next: impl FnOnce(axum::extract::Request) -> F,
+    policy: scafra_foundation::RouteAuthorizationMetadata,
+) -> impl std::future::Future<Output = axum::response::Response> {
     #[cfg(feature = "security")]
     {
-        scafra_security::authorize_route(request, next, policy).await
+        scafra_security::authorize_route(request, next, policy)
     }
     #[cfg(not(feature = "security"))]
     {
         if validate_authorization_metadata(&[policy]).is_err() || policy_requires_security(&policy)
         {
-            return crate::errors::error_response(
+            return std::future::ready(crate::errors::error_response(
                 scafra_foundation::http_error::HttpError::Internal,
-            );
+            ))
+            .left_future();
         }
-        next.run(request).await
+        next(request).right_future()
     }
 }
 
@@ -239,13 +414,232 @@ fn security_middleware(
     Ok(router)
 }
 
+/// The CORS layer answers every `OPTIONS` request, but only a preflight is for
+/// the browser. Other `OPTIONS` requests pass it under another method name.
+pub(crate) fn with_cors(router: Router, cors: tower_http::cors::CorsLayer) -> Router {
+    use axum::{extract::Request, http::Method, middleware::Next, response::Response};
+
+    #[derive(Clone)]
+    struct Renamed;
+
+    async fn rename(mut request: Request, next: Next) -> Response {
+        let is_plain = request.method() == Method::OPTIONS
+            && !request
+                .headers()
+                .contains_key(axum::http::header::ACCESS_CONTROL_REQUEST_METHOD);
+        if let (true, Ok(name)) = (is_plain, Method::from_bytes(b"SCAFRA-OPTIONS")) {
+            *request.method_mut() = name;
+            request.extensions_mut().insert(Renamed);
+        }
+        next.run(request).await
+    }
+
+    async fn restore(mut request: Request, next: Next) -> Response {
+        if request.extensions_mut().remove::<Renamed>().is_some() {
+            *request.method_mut() = Method::OPTIONS;
+        }
+        next.run(request).await
+    }
+
+    router
+        .layer(axum::middleware::from_fn(restore))
+        .layer(cors)
+        .layer(axum::middleware::from_fn(rename))
+}
+
+/// The panic hook has already reported the cause.
+pub(crate) fn panicked(_: Box<dyn std::any::Any + Send>) -> axum::response::Response {
+    scafra_foundation::error!(error_kind = "handler_panic", "a request handler panicked");
+    crate::errors::error_response(scafra_foundation::http_error::HttpError::Internal)
+}
+
+/// Adds handwritten Axum routes to a managed composition. They follow the
+/// security that is configured for the application.
+#[doc(hidden)]
+pub fn merge_axum_router(
+    router: Router,
+    added: Router,
+    source: &'static str,
+) -> Result<Router, WebError> {
+    // Axum panics when two routers have the same route.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        router.merge(guard_axum_router(added))
+    }))
+    .map_err(|_| {
+        WebError::Server(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("the router from `{source}` has a route that already exists"),
+        ))
+    })
+}
+
+/// Creates operational endpoints that report on the running application.
+#[doc(hidden)]
+pub fn managed_operational_router(options: &RouterOptions) -> Result<Router, WebError> {
+    #[cfg(feature = "actuator")]
+    {
+        if options.actuator.port.is_some() {
+            return Ok(Router::new());
+        }
+        let router = scafra_actuator::router_with_runtime(
+            &options.actuator,
+            options.runtime.clone(),
+            scafra_actuator::Trust::Role(has_role),
+        )?;
+        #[cfg(feature = "security")]
+        let router = router.layer(axum::middleware::from_fn(scafra_security::recognise_caller));
+        Ok(router)
+    }
+    #[cfg(not(feature = "actuator"))]
+    {
+        operational_router(options)
+    }
+}
+
+#[cfg(feature = "actuator")]
+#[allow(unused_variables)]
+fn has_role(extensions: &axum::http::Extensions, role: &str) -> bool {
+    #[cfg(feature = "security")]
+    {
+        extensions
+            .get::<scafra_security::CurrentUser>()
+            .is_some_and(|user| user.has_role(role))
+    }
+    #[cfg(not(feature = "security"))]
+    false
+}
+
+/// The operational endpoints for a port of their own. `None` when they are on
+/// the port of the application.
+#[cfg(feature = "actuator")]
+#[doc(hidden)]
+pub fn separate_operational_router(
+    options: &RouterOptions,
+) -> Result<Option<FinalizedRouter>, WebError> {
+    if options.actuator.port.is_none() {
+        return Ok(None);
+    }
+    let router = scafra_actuator::router_with_runtime(
+        &options.actuator,
+        options.runtime.clone(),
+        scafra_actuator::Trust::Network,
+    )?;
+    Ok(Some(FinalizedRouter {
+        router: router.layer(tower_http::catch_panic::CatchPanicLayer::custom(panicked)),
+        connection: options.connection.clone(),
+    }))
+}
+
+/// Whether each route asks for authentication by itself.
+#[cfg(feature = "openapi")]
+pub(crate) fn protected_routes(routes: &[crate::registration::RouteMetadata]) -> Vec<bool> {
+    let policies = authorization_metadata_for(routes);
+    routes
+        .iter()
+        .map(|route| {
+            policies.iter().any(|policy| {
+                policy.controller == route.controller
+                    && policy.method == route.method
+                    && policy.prefix == route.prefix
+                    && policy.path == route.path
+                    && policy_requires_security(policy)
+            })
+        })
+        .collect()
+}
+
+/// The roles and scopes of a route and its controller, in words.
+fn requirements(policy: &scafra_foundation::RouteAuthorizationMetadata) -> Vec<String> {
+    let mut parts = Vec::new();
+    if policy.route_policy.mode == scafra_foundation::AuthorizationMode::Public {
+        return parts;
+    }
+    for (place, policy) in [
+        ("the controller", policy.controller_policy),
+        ("the route", policy.route_policy),
+    ] {
+        for roles in policy.role_groups {
+            parts.push(format!("role {} ({place})", roles.join(" or ")));
+        }
+        for scope in policy.required_scopes {
+            parts.push(format!("scope {scope} ({place})"));
+        }
+    }
+    parts
+}
+
+/// What a caller needs besides being signed in, for the API description.
+#[cfg(feature = "openapi")]
+pub(crate) fn access_of(route: &crate::registration::RouteMetadata) -> Option<String> {
+    let policies = authorization_metadata_for(&[*route]);
+    let parts = requirements(policies.first()?)
+        .into_iter()
+        .map(|part| match part.rsplit_once(" (") {
+            Some((need, _)) => need.to_owned(),
+            None => part,
+        })
+        .collect::<Vec<_>>();
+    (!parts.is_empty()).then(|| parts.join(" and "))
+}
+
+/// Who may call each route, in words. `everywhere` is the setting that every
+/// route needs a user unless it says otherwise.
+#[doc(hidden)]
+pub fn describe_access(
+    routes: &[crate::registration::RouteMetadata],
+    everywhere: bool,
+) -> Vec<(crate::registration::RouteMetadata, String)> {
+    use scafra_foundation::AuthorizationMode;
+    let policies = authorization_metadata_for(routes);
+    routes
+        .iter()
+        .map(|route| {
+            let policy = policies.iter().find(|policy| {
+                policy.controller == route.controller
+                    && policy.method == route.method
+                    && policy.prefix == route.prefix
+                    && policy.path == route.path
+            });
+            let access = match policy {
+                Some(policy) if policy.route_policy.mode == AuthorizationMode::Public => {
+                    "public, because the route says so".to_owned()
+                }
+                Some(policy) => {
+                    let parts = requirements(policy);
+                    if !parts.is_empty() {
+                        parts.join(" and ")
+                    } else if policy_requires_security(policy) {
+                        "a signed-in user, because the route or controller says so".to_owned()
+                    } else if policy.controller_policy.mode == AuthorizationMode::Public {
+                        "public, because the controller says so".to_owned()
+                    } else if everywhere {
+                        "a signed-in user, because `security.enabled` is true".to_owned()
+                    } else {
+                        "public, because nothing requires a user".to_owned()
+                    }
+                }
+                None if everywhere => {
+                    "a signed-in user, because `security.enabled` is true".to_owned()
+                }
+                None => "public, because nothing requires a user".to_owned(),
+            };
+            (*route, access)
+        })
+        .collect()
+}
+
 fn http_middleware(router: Router, options: &RouterOptions) -> Router {
+    limits_middleware(router, options).layer(TraceLayer::new_for_http().make_span_with(
+        |request: &axum::http::Request<_>| {
+            tracing::debug_span!("request", method = %request.method(), version = ?request.version())
+        },
+    ))
+}
+
+fn limits_middleware(router: Router, options: &RouterOptions) -> Router {
     let router = router.layer(DefaultBodyLimit::max(options.max_request_body_bytes));
     let router = crate::limits::body_limit(router, options.max_request_body_bytes);
-    let router = request_timeout_layer(router, options.request_timeout);
-    router.layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
-        tracing::debug_span!("request", method = %request.method(), version = ?request.version())
-    }))
+    request_timeout_layer(router, options.request_timeout)
 }
 
 fn policy_requires_security(policy: &scafra_foundation::RouteAuthorizationMetadata) -> bool {
@@ -561,17 +955,9 @@ pub fn with_request_timeout(
 
 fn request_timeout_layer(router: Router, request_timeout: Option<Duration>) -> Router {
     match request_timeout {
-        Some(timeout) => router.layer(axum::middleware::from_fn(
-            move |request: axum::extract::Request, next: axum::middleware::Next| async move {
-                // Preserve Tower's timeout-first ordering when both futures
-                // become ready on the same poll.
-                tokio::select! {
-                    biased;
-                    _ = tokio::time::sleep(timeout) => crate::errors::error_response(
-                        scafra_foundation::http_error::HttpError::RequestTimeout,
-                    ),
-                    response = next.run(request) => response,
-                }
+        Some(_) => router.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                crate::limits::before(request_timeout, next.run(request))
             },
         )),
         None => router,

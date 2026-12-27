@@ -1,0 +1,23 @@
+[package]
+name = "extensions"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Uses every extension of Scafra, found by their names in this file"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "time"] }
+scafra = { path = "../../crates/scafra", features = ["openapi", "actuator", "security"] }
+scafra-proxy = { path = "../../crates/scafra-proxy" }
+scafra-redis = { path = "../../crates/scafra-redis", features = ["channels", "sessions"] }
+scafra-channels = { path = "../../crates/scafra-channels" }
+scafra-session = { path = "../../crates/scafra-session" }
+
+[dev-dependencies]
+jsonwebtoken = "9"
+scafra = { path = "../../crates/scafra", features = ["test"] }

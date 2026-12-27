@@ -170,6 +170,8 @@ fn no_capabilities() -> scafra_config::ConfigCapabilities {
         actuator: false,
         scheduler: false,
         bootui: false,
+        openapi: false,
+        data: false,
     }
 }
 

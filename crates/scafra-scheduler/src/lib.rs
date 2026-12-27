@@ -11,6 +11,9 @@
 //! There is no cross-process coordination, leader election, or exactly-once
 //! guarantee.
 
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -34,6 +37,7 @@ const MAX_TASK_NAME_BYTES: usize = 64;
 
 /// Configuration for the Scafra scheduler.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SchedulerConfig {
     /// Scheduler is opt-in; no jobs run unless this is enabled.
     #[serde(default)]
@@ -74,6 +78,7 @@ impl SchedulerConfig {
 
 /// A safe scheduler configuration validation failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum SchedulerConfigError {
     /// A configured task name has no linked registration.
     #[error("scheduler configuration names an unknown task")]
@@ -94,7 +99,9 @@ pub enum SchedulerConfigError {
 
 /// Configuration for one scheduled task.
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScheduledTaskConfig {
+    /// Whether the task runs.
     #[serde(default = "default_true")]
     pub enabled: bool,
     /// Interval in milliseconds. A missing value uses the task's registration
@@ -157,8 +164,11 @@ fn safe_task_name(name: &str) -> String {
 
 /// Link-time registration emitted for scheduled jobs.
 pub struct ScheduledTaskRegistration {
+    /// The name in the configuration.
     pub name: &'static str,
+    /// How long to wait between two runs, in milliseconds.
     pub default_interval_ms: u64,
+    /// The work.
     pub task: fn(),
 }
 
@@ -186,6 +196,7 @@ macro_rules! register_scheduled_task {
 
 /// Error returned when scheduler startup cannot be completed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum SchedulerError {
     /// Scheduler configuration does not match the linked registrations.
     #[error(transparent)]

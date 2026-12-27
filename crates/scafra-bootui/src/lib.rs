@@ -3,6 +3,9 @@
 //! Add this crate explicitly when a browser-based operations view is wanted.
 //! Scafra core does not install or expose the dashboard by default.
 
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
 mod binding;
 mod dashboard;
 mod snapshot;
@@ -28,9 +31,11 @@ pub struct BootUiServer {
         Option<tokio::task::JoinHandle<Result<scafra_web::ServerOutcome, scafra_web::ServerError>>>,
 }
 impl BootUiServer {
+    /// Stops the console without waiting for it.
     pub fn request_shutdown(&mut self) {
         let _ = self.shutdown.request();
     }
+    /// Stops the console, and waits until it has ended.
     pub async fn shutdown(mut self) -> Result<(), scafra_web::WebError> {
         self.request_shutdown();
         if let Some(task) = self.task.as_mut() {
@@ -68,6 +73,7 @@ fn managed_router(
     // The outer context is authoritative. The dashboard must not inherit
     // application permit_all exceptions at either composition boundary.
     security.permit_all.clear();
+    #[allow(clippy::needless_update)]
     let options = scafra_web::RouterOptions {
         security,
         request_timeout: config
@@ -83,6 +89,7 @@ fn managed_router(
             http1_keep_alive: config.server.http1_keep_alive,
             http1_max_headers: config.server.http1_max_headers,
             http2_max_concurrent_streams: config.server.http2_max_concurrent_streams,
+            ..Default::default()
         },
         ..Default::default()
     };

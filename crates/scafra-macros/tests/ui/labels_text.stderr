@@ -1,0 +1,6 @@
+error: a label cannot hold a value, because each value would be a new series
+         help: `scafra explain SCF0208` tells more
+ --> tests/ui/labels_text.rs:6:5
+  |
+6 |     Order(u32),
+  |     ^^^^^^^^^^

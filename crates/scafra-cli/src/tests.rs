@@ -8,6 +8,7 @@ use std::{
 use clap::Parser;
 
 use crate::{
+    ci::Ci,
     cli::{ApplicationKind, Capability, Cli, CommandKind},
     filesystem::{
         escape_toml_basic_string, local_dependency, manifest_path, normalize_package_name,
@@ -20,13 +21,36 @@ use crate::{
 #[test]
 fn defaults_new_to_web() {
     let cli = Cli::try_parse_from(["scafra", "new", "my-app"]).unwrap();
-    assert!(matches!(
-        cli.command,
-        CommandKind::New {
-            kind: ApplicationKind::Web,
-            ..
-        }
-    ));
+    assert!(matches!(cli.command, CommandKind::New { kind: None, .. }));
+    let (_, kind) = answer(Some("my-app"), "").unwrap();
+    assert_eq!(kind, ApplicationKind::Web);
+}
+
+fn answer(name: Option<&str>, input: &str) -> anyhow::Result<(PathBuf, ApplicationKind)> {
+    crate::commands::complete(
+        name.map(PathBuf::from),
+        None,
+        true,
+        &mut input.as_bytes(),
+        &mut Vec::new(),
+    )
+}
+
+#[test]
+fn new_asks_for_the_name_and_the_kind() {
+    let (name, kind) = answer(None, "\nshop\n\n").unwrap();
+    assert_eq!((name, kind), (PathBuf::from("shop"), ApplicationKind::Crud));
+    assert_eq!(
+        answer(None, "shop\n99\n3\n").unwrap().1,
+        ApplicationKind::Api
+    );
+    assert_eq!(
+        answer(None, "shop\nservice\n").unwrap().1,
+        ApplicationKind::Service
+    );
+    assert!(answer(None, "shop\n").is_err());
+    let script = crate::commands::complete(None, None, false, &mut &b""[..], &mut Vec::new());
+    assert!(script.unwrap_err().to_string().contains("scafra new"));
 }
 
 #[test]
@@ -35,7 +59,7 @@ fn accepts_microservice_as_service_alias() {
     assert!(matches!(
         cli.command,
         CommandKind::New {
-            kind: ApplicationKind::Service,
+            kind: Some(ApplicationKind::Service),
             ..
         }
     ));
@@ -57,6 +81,7 @@ fn dev_accepts_one_explicit_configuration_selector() {
             config_dir: Some(path),
             config_file: None,
             poll_interval_ms: None,
+            hot: false,
         } if path == config_dir
     ));
 
@@ -117,7 +142,7 @@ fn development_poll_interval_has_validated_precedence_and_redacted_errors() {
 #[test]
 fn generated_configuration_exposes_runtime_resource_defaults() {
     let root = test_directory("runtime-defaults");
-    create_project(&root, ApplicationKind::Web, &[]).unwrap();
+    create_project(&root, ApplicationKind::Web, &[], Ci::None, None).unwrap();
     let config = fs::read_to_string(root.join("src/resources/application.yaml")).unwrap();
     for setting in [
         "timeout: 30",
@@ -162,8 +187,14 @@ fn rejects_destination_with_a_non_utf8_final_component() {
 
 #[test]
 fn reports_destination_metadata_errors_before_generation() {
-    let error =
-        create_project(Path::new("invalid\0destination"), ApplicationKind::Web, &[]).unwrap_err();
+    let error = create_project(
+        Path::new("invalid\0destination"),
+        ApplicationKind::Web,
+        &[],
+        Ci::None,
+        None,
+    )
+    .unwrap_err();
     assert!(error.to_string().contains("could not inspect destination"));
 }
 
@@ -178,7 +209,8 @@ fn refuses_to_follow_a_dangling_destination_symlink() {
     let target = root.join("missing-target");
     symlink(&target, &destination).unwrap();
 
-    let error = create_project(&destination, ApplicationKind::Web, &[]).unwrap_err();
+    let error =
+        create_project(&destination, ApplicationKind::Web, &[], Ci::None, None).unwrap_err();
 
     assert!(error
         .to_string()
@@ -216,6 +248,42 @@ fn keeps_published_dependency_fallback_when_checkout_crate_is_missing() {
     );
 }
 
+/// On macOS the temporary folder is behind a link (`/var` to `/private/var`).
+/// The path to a local crate must lead there from the folder the link names.
+#[cfg(unix)]
+#[test]
+fn local_dependency_path_leads_to_the_crate_from_behind_a_link() {
+    let root = test_directory("linked-project");
+    // Deeper than the link, like `/private/var` and `/var`.
+    let real = root.join("private").join("real");
+    fs::create_dir_all(&real).unwrap();
+    let link = root.join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let project = link.join("deeper").join("generated-app");
+
+    let line = local_dependency(&project, "scafra").unwrap().unwrap();
+    let written = line
+        .strip_prefix("scafra = { path = \"")
+        .and_then(|rest| rest.strip_suffix("\" }"))
+        .unwrap();
+    fs::create_dir_all(&project).unwrap();
+    // The file system follows the link at `..`.
+    let followed = project.join(written).join("Cargo.toml");
+    assert!(followed.is_file(), "{} from {line}", followed.display());
+    // Cargo does not: it removes a `..` with the name before it.
+    let mut counted = PathBuf::new();
+    for part in project.join(written).join("Cargo.toml").components() {
+        match part {
+            std::path::Component::ParentDir => {
+                counted.pop();
+            }
+            part => counted.push(part),
+        }
+    }
+    assert!(counted.is_file(), "{} from {line}", counted.display());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn generates_each_fixed_starter_shape() {
     let root = test_directory("shapes");
@@ -226,21 +294,21 @@ fn generates_each_fixed_starter_shape() {
         ApplicationKind::Monolith,
     ] {
         let project = root.join(kind.as_str());
-        create_project(&project, kind, &[]).unwrap();
+        create_project(&project, kind, &[], Ci::None, None).unwrap();
 
         for directory in STANDARD_DIRECTORIES {
             assert!(project.join(directory).is_dir(), "missing {directory}");
         }
         assert!(project.join("Cargo.toml").is_file());
-        assert!(!project.join("build.rs").exists());
+        assert!(project.join("build.rs").is_file());
         assert!(project.join("src/resources/application.yaml").is_file());
         assert!(project.join("src/main.rs").is_file());
     }
 
     let web_manifest = fs::read_to_string(root.join("web/Cargo.toml")).unwrap();
     assert!(!web_manifest.contains("serde ="));
-    assert!(web_manifest.contains("default-features = false, features = [\"web\"]"));
-    assert!(web_manifest.contains("[profile.release]\nlto = \"thin\"\ncodegen-units = 1"));
+    assert!(web_manifest.contains("default-features = false, features = [\"mimalloc\", \"web\"]"));
+    assert!(web_manifest.contains("[profile.release]\nlto = \"fat\"\ncodegen-units = 1"));
     assert!(
         fs::read_to_string(root.join("web/src/main/controllers/hello_controller.rs"))
             .unwrap()
@@ -270,7 +338,7 @@ fn generates_each_fixed_starter_shape() {
 fn refuses_to_overwrite_existing_destination() {
     let path = test_directory("existing");
     fs::create_dir_all(&path).unwrap();
-    let error = create_project(&path, ApplicationKind::Web, &[]).unwrap_err();
+    let error = create_project(&path, ApplicationKind::Web, &[], Ci::None, None).unwrap_err();
     assert!(error
         .to_string()
         .contains("refusing to overwrite existing path"));
@@ -333,7 +401,14 @@ fn security_starters_enable_enforcement_and_require_external_credentials() {
         Capability::Standard,
     ] {
         let project = root.join(capability.as_str());
-        create_project(&project, ApplicationKind::Api, &[capability]).unwrap();
+        create_project(
+            &project,
+            ApplicationKind::Api,
+            &[capability],
+            Ci::None,
+            None,
+        )
+        .unwrap();
         let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap();
         let config = fs::read_to_string(project.join("src/resources/application.yaml")).unwrap();
         assert!(manifest.contains("default-features = false"));

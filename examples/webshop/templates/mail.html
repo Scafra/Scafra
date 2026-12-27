@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<body style="font: 16px/1.5 sans-serif; color: #14221f; max-width: 34em">
+<p>Hello {{ order.name }}</p>
+<p>{{ text }}</p>
+<ul>
+{% for line in lines %}
+<li>{{ line.quantity }} × {{ line.name }}: {{ line.price() }}</li>
+{% endfor %}
+<li>Delivery: {{ order.delivery() }}</li>
+</ul>
+<p><b>Total: {{ order.total() }}</b></p>
+<p><a href="{{ link }}">See order {{ order.number() }}</a></p>
+<p>Nordhus</p>
+</body>
+</html>

@@ -1,0 +1,194 @@
+//! What signed-in people can change about their account.
+
+use askama::Template;
+use scafra::{prelude::*, security::totp, web::axum::response::Redirect};
+use scafra_session::{Session, Sessions};
+use scafra_views::{Submitted, View};
+use serde::Deserialize;
+
+use crate::{
+    accounts::{Accounts, User},
+    pages::Message,
+};
+
+const WRONG_PASSWORD: &str = "The password is wrong.";
+
+#[derive(Deserialize, Validate)]
+pub struct ChangedPassword {
+    old_password: String,
+    password: String,
+}
+
+#[derive(Template)]
+#[template(path = "account.html")]
+struct AccountPage {
+    user: Scoped<User>,
+    form: Submitted<ChangedPassword>,
+    message: Message,
+}
+
+#[get("/account")]
+async fn account(user: Scoped<User>, message: Message) -> View<AccountPage> {
+    let form = Submitted::empty();
+    View(AccountPage {
+        user,
+        form,
+        message,
+    })
+}
+
+#[post("/account/password")]
+#[limits(rate = "10/1m", by = user)]
+async fn change_password(
+    user: Scoped<User>,
+    accounts: Arc<Accounts>,
+    session: Session,
+    sessions: Sessions,
+    form: Submitted<ChangedPassword>,
+) -> Result<Response> {
+    let mut problems = Submitted::empty();
+    let given = match form.accept() {
+        Ok(given) => {
+            let known = accounts.recognise(&user.email, &given.old_password).await?;
+            if known.is_none() {
+                problems = problems.reject("old_password", WRONG_PASSWORD);
+            }
+            if let Some(problem) = accounts.problem_with(&given.password) {
+                problems = problems.reject("password", &problem);
+            }
+            given
+        }
+        Err(form) => {
+            let (user, message) = (user, Message::default());
+            return Ok(View(AccountPage {
+                user,
+                form,
+                message,
+            })
+            .invalid());
+        }
+    };
+    if !problems.errors().is_empty() {
+        let page = AccountPage {
+            user,
+            form: problems,
+            message: Message::default(),
+        };
+        return Ok(View(page).invalid());
+    }
+    accounts.change_password(&user, &given.password).await?;
+    sessions.end_others(&session).await?;
+    session.renew();
+    Message::tell(
+        &session,
+        "The password was changed. Other devices were signed out.",
+    )?;
+    Ok(Redirect::to("/account").into_response())
+}
+
+// The second factor
+
+#[derive(Deserialize, Validate)]
+pub struct FirstCode {
+    code: String,
+}
+
+#[derive(Template)]
+#[template(path = "second_factor.html")]
+struct SecondFactorPage {
+    form: Submitted<FirstCode>,
+    secret: String,
+    picture: String,
+}
+
+/// The secret that the person is about to use. It is kept with the user when
+/// the first code was right.
+const NEW_SECRET: &str = "new_totp_secret";
+
+impl SecondFactorPage {
+    fn new(form: Submitted<FirstCode>, secret: String, user: &User) -> Result<Self> {
+        let picture = totp::picture(&secret, "__NAME__", &user.email)?;
+        Ok(Self {
+            form,
+            secret,
+            picture,
+        })
+    }
+}
+
+#[get("/account/second-factor")]
+async fn second_factor(user: Scoped<User>, session: Session) -> Result<Response> {
+    if user.has_second_factor() {
+        return Ok(Redirect::to("/account").into_response());
+    }
+    let secret = totp::generate();
+    session.insert(NEW_SECRET, &secret)?;
+    let page = SecondFactorPage::new(Submitted::empty(), secret, &user)?;
+    Ok(View(page).into_response())
+}
+
+#[derive(Template)]
+#[template(path = "recovery_codes.html")]
+struct RecoveryCodesPage {
+    codes: Vec<String>,
+}
+
+#[post("/account/second-factor")]
+#[limits(rate = "10/1m", by = user)]
+async fn add_second_factor(
+    user: Scoped<User>,
+    accounts: Arc<Accounts>,
+    session: Session,
+    form: Submitted<FirstCode>,
+) -> Result<Response> {
+    let secret = session.get::<String>(NEW_SECRET);
+    let Some(secret) = secret.filter(|_| !user.has_second_factor()) else {
+        return Ok(Redirect::to("/account").into_response());
+    };
+    let code = form.value().map_or("", |form| form.code.as_str());
+    match accounts.add_second_factor(&user, &secret, code).await? {
+        Some(codes) => {
+            session.remove(NEW_SECRET);
+            Ok(View(RecoveryCodesPage { codes }).into_response())
+        }
+        None => {
+            let form = Submitted::empty().reject("code", "The code is wrong. Try the next one.");
+            Ok(View(SecondFactorPage::new(form, secret, &user)?).invalid())
+        }
+    }
+}
+
+#[derive(Deserialize, Validate)]
+pub struct Password {
+    password: String,
+}
+
+#[derive(Template)]
+#[template(path = "remove_second_factor.html")]
+struct RemovePage {
+    form: Submitted<Password>,
+}
+
+#[get("/account/second-factor/remove")]
+async fn remove_page() -> View<RemovePage> {
+    let form = Submitted::empty();
+    View(RemovePage { form })
+}
+
+#[post("/account/second-factor/remove")]
+#[limits(rate = "10/1m", by = user)]
+async fn remove_second_factor(
+    user: Scoped<User>,
+    accounts: Arc<Accounts>,
+    session: Session,
+    form: Submitted<Password>,
+) -> Result<Response> {
+    let password = form.value().map_or("", |form| form.password.as_str());
+    if accounts.recognise(&user.email, password).await?.is_none() {
+        let form = Submitted::empty().reject("password", WRONG_PASSWORD);
+        return Ok(View(RemovePage { form }).invalid());
+    }
+    accounts.remove_second_factor(&user).await?;
+    Message::tell(&session, "The second factor was turned off.")?;
+    Ok(Redirect::to("/account").into_response())
+}

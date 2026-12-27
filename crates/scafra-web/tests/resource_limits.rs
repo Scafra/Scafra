@@ -249,6 +249,37 @@ async fn tcp(address: std::net::SocketAddr, request: &[u8]) -> String {
         .unwrap();
     String::from_utf8(response).unwrap()
 }
+/// Sends a request that the server answers before it has read all of it. The
+/// server closes with unread bytes, so the connection is reset, and macOS then
+/// fails a read that comes after the reset. Reading while writing gets the
+/// answer first; a reset only ends the answer once there is one.
+async fn tcp_refused(address: std::net::SocketAddr, request: Vec<u8>) -> String {
+    let (mut reader, mut writer) = TcpStream::connect(address).await.unwrap().into_split();
+    let sending = tokio::spawn(async move {
+        // The server stops reading, so the rest may not arrive.
+        let _ = writer.write_all(&request).await;
+        writer
+    });
+    let mut response = Vec::new();
+    let mut buffer = [0; 1024];
+    loop {
+        let read = tokio::time::timeout(Duration::from_secs(3), reader.read(&mut buffer))
+            .await
+            .unwrap();
+        match read {
+            Ok(0) => break,
+            Ok(count) => response.extend_from_slice(&buffer[..count]),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::ConnectionReset && !response.is_empty() =>
+            {
+                break
+            }
+            Err(error) => panic!("{error} after {:?}", String::from_utf8_lossy(&response)),
+        }
+    }
+    drop(sending.await.unwrap());
+    String::from_utf8(response).unwrap()
+}
 #[tokio::test]
 async fn chunked_and_length_framed_requests_enforced_on_the_wire() {
     let (address, tx, server) = start(
@@ -472,16 +503,16 @@ async fn header_buffer_ceiling_and_body_source_failure_remain_bounded() {
     let mut options = RouterOptions::default();
     options.connection.max_header_bytes = 8192;
     let (address, tx, server) = start(options, routes()).await;
-    let response = tcp(
+    let response = tcp_refused(
         address,
         format!(
             "GET /peer HTTP/1.1\r\nHost: localhost\r\nX-Large: {}\r\nConnection: close\r\n\r\n",
             "x".repeat(20000)
         )
-        .as_bytes(),
+        .into_bytes(),
     )
     .await;
-    assert!(response.starts_with("HTTP/1.1 431"));
+    assert!(response.starts_with("HTTP/1.1 431"), "{response}");
     tx.send(ShutdownReason::ApplicationRequest).unwrap();
     server.await.unwrap().unwrap();
     let body = Body::new(Chunks(VecDeque::from([

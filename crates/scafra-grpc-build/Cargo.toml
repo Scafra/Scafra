@@ -1,0 +1,12 @@
+[package]
+name = "scafra-grpc-build"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Turns .proto files into Rust for scafra-grpc, without protoc"
+
+[dependencies]
+protox = "0.9"
+tonic-prost-build = "0.14"

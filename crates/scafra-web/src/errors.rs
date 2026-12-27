@@ -35,7 +35,9 @@ impl AuthenticationChallenge {
 /// responses redact diagnostic context. Use [`Self::public_validation`] only
 /// for reviewed client-facing text.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum AppError {
+    /// 404
     #[error("resource not found")]
     NotFound,
 
@@ -51,11 +53,62 @@ pub enum AppError {
     /// A genuine authentication failure with its explicitly applicable scheme.
     Unauthorized(AuthenticationChallenge),
 
+    /// 403
     #[error("access denied")]
     Forbidden,
 
+    /// 500. The text is for the log, and the client does not see it.
     #[error("internal application error: {0}")]
     Internal(String),
+
+    /// A failure with its own public description.
+    #[error(transparent)]
+    Problem(crate::Problem),
+}
+
+#[cfg(feature = "security")]
+impl From<scafra_security::AccessDenied> for AppError {
+    fn from(denied: scafra_security::AccessDenied) -> Self {
+        match denied {
+            scafra_security::AccessDenied::Unauthenticated => {
+                Self::Unauthorized(AuthenticationChallenge::bearer())
+            }
+            scafra_security::AccessDenied::Forbidden => Self::Forbidden,
+        }
+    }
+}
+
+#[cfg(feature = "passwords")]
+impl From<scafra_security::PasswordError> for AppError {
+    /// What is wrong with a new password is for the user to read.
+    fn from(error: scafra_security::PasswordError) -> Self {
+        match error {
+            scafra_security::PasswordError::Failed(_) => Self::internal(error),
+            _ => Self::Problem(crate::Problem::new(422, "weak_password").detail(error.to_string())),
+        }
+    }
+}
+
+#[cfg(feature = "passwords")]
+impl From<scafra_security::tokens::NoRandomness> for AppError {
+    fn from(error: scafra_security::tokens::NoRandomness) -> Self {
+        Self::internal(error)
+    }
+}
+
+#[cfg(feature = "passwords")]
+impl From<scafra_security::totp::TotpProblem> for AppError {
+    fn from(error: scafra_security::totp::TotpProblem) -> Self {
+        Self::internal(error)
+    }
+}
+
+impl From<scafra_foundation::resilience::Rejected> for AppError {
+    /// The caller can come back later.
+    fn from(rejected: scafra_foundation::resilience::Rejected) -> Self {
+        scafra_foundation::warn!(%rejected, "a call was not made");
+        Self::Problem(crate::Problem::new(503, "temporarily_unavailable"))
+    }
 }
 
 impl AppError {
@@ -83,7 +136,11 @@ impl IntoResponse for AppError {
                 return response;
             }
             Self::Forbidden => HttpError::Forbidden,
-            Self::Internal(_) => {
+            Self::Problem(problem) => return problem.into_response(),
+            Self::Internal(message) => {
+                // The text can hold personal data, so it is only written when an
+                // operator asks for debug output. The trace id is on both lines.
+                scafra_foundation::debug!(%message, "internal error detail");
                 scafra_foundation::error!(
                     error_kind = "internal_application_error",
                     backtrace = ?capture_error_backtrace(),
@@ -99,28 +156,50 @@ impl IntoResponse for AppError {
 pub(crate) fn error_response(error: HttpError) -> Response {
     // HttpError owns the status mapping; all values are valid HTTP statuses.
     let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, axum::Json(error)).into_response()
+    (status, axum::Extension(error.problem()), axum::Json(error)).into_response()
 }
 
+/// Why the server did not start.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum WebError {
+    /// Two routes have the same method and path.
     #[error("duplicate route {method} {path} declared by {first} and {second}")]
     DuplicateRoute {
+        /// The method.
         method: String,
+        /// The path.
         path: String,
+        /// Where the first is written.
         first: &'static str,
+        /// Where the second is written.
         second: &'static str,
     },
 
+    /// The address cannot be used.
     #[error("could not bind Scafra server to {address}: {source}")]
     Bind {
+        /// The address.
         address: SocketAddr,
+        /// What the system said.
         #[source]
         source: std::io::Error,
     },
 
+    /// The server stopped working.
     #[error("Scafra server failed: {0}")]
     Server(#[source] std::io::Error),
+
+    /// The certificate or its key cannot be used.
+    #[error("HTTPS cannot be used: {0}")]
+    Tls(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+#[cfg(feature = "tls")]
+impl From<crate::tls::TlsError> for WebError {
+    fn from(error: crate::tls::TlsError) -> Self {
+        Self::Tls(Box::new(error))
+    }
 }
 
 #[cfg(feature = "actuator")]
@@ -136,17 +215,22 @@ impl From<scafra_actuator::HealthRegistryError> for WebError {
 /// inspect a graceful-drain timeout without parsing an I/O error, while the
 /// compatibility wrappers translate that outcome back to `WebError::Server`.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ServerError {
+    /// The server did not start, or stopped working.
     #[error(transparent)]
     Web(#[from] WebError),
 
+    /// Requests were still running when the time was up.
     #[error(
         "Scafra graceful shutdown exceeded its {:?} deadline after {:?}",
         policy.grace_period(),
         reason
     )]
     GracefulShutdownTimeout {
+        /// Why it was stopped.
         reason: ShutdownReason,
+        /// How long they had.
         policy: ShutdownPolicy,
     },
 }

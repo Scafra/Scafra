@@ -1,0 +1,4 @@
+work:
+  pause_seconds: 5
+logging:
+  level: info

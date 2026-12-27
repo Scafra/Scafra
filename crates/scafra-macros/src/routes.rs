@@ -1,10 +1,10 @@
 use proc_macro::TokenStream;
-use proc_macro2::Span;
 use quote::{format_ident, quote};
-use syn::{
-    parse::{Parse, ParseStream},
-    punctuated::Punctuated,
-    Attribute, Error, FnArg, ItemImpl, LitStr, Result, Token, Type,
+use syn::{Error, FnArg, ItemImpl, Result, Type};
+
+use crate::route::{
+    describe, is_route_option, register_version, replaceable, take_layers, typed_arguments,
+    RouteAttributes,
 };
 
 pub(crate) fn expand_routes(
@@ -58,25 +58,21 @@ pub(crate) fn expand_routes(
     let mut registrations = Vec::new();
     let mut metadata = Vec::new();
     let mut authorization_metadata = Vec::new();
-    let mut route_index = 0usize;
+    let mut handler_index = 0usize;
+
+    let shared_layers = take_layers(&mut input.attrs)?;
+    let controller_name = quote!(stringify!(#controller));
+    let written_prefix = quote!(<#controller as ::scafra::web::ControllerPrefix>::PREFIX);
+    let mut descriptions = Vec::new();
 
     for impl_item in &mut input.items {
         let syn::ImplItem::Fn(method) = impl_item else {
             continue;
         };
-        let route_attributes = method
-            .attrs
-            .iter()
-            .filter_map(parse_route_attribute)
-            .collect::<Result<Vec<_>>>()?;
-        let route_policy = parse_route_policy(&method.attrs)?;
-        let has_policy_attributes = method.attrs.iter().any(is_policy_attribute);
-        method.attrs.retain(|attribute| {
-            parse_route_attribute(attribute).is_none() && !is_policy_attribute(attribute)
-        });
-
-        if route_attributes.is_empty() {
-            if has_policy_attributes {
+        let has_scafra_attributes = method.attrs.iter().any(is_route_option);
+        let attributes = RouteAttributes::take(&mut method.attrs)?;
+        if attributes.routes.is_empty() {
+            if has_scafra_attributes {
                 return Err(Error::new_spanned(
                     method,
                     "authorization attributes must be attached to a route handler",
@@ -85,90 +81,112 @@ pub(crate) fn expand_routes(
             continue;
         }
         validate_handler_signature(method)?;
+        let arguments = typed_arguments(&method.sig)?;
+        let types = arguments.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
+        // Generated names allow any pattern in the handler itself, for example
+        // `Valid(order): Valid<Json<CreateOrder>>`.
+        let names = (0..arguments.len())
+            .map(|index| format_ident!("argument_{index}"))
+            .collect::<Vec<_>>();
+        let method_ident = &method.sig.ident;
+        let output = &method.sig.output;
+        let handler = format_ident!("__scafra_route_handler_{handler_index}");
+        handler_index += 1;
+        let all = std::iter::once(format_ident!("extension")).chain(names.clone());
+        let call = replaceable(
+            &quote!(extension.0.#method_ident(#(#names),*)),
+            &all.collect::<Vec<_>>(),
+        );
+        handlers.push(quote! {
+            #[allow(clippy::too_many_arguments)]
+            async fn #handler(
+                extension: ::scafra::web::axum::extract::Extension<
+                    ::std::sync::Arc<Self>
+                >,
+                #(#names: #types),*
+            ) #output {
+                #call
+            }
+        });
 
-        for (http_method, path) in route_attributes {
-            let handler = format_ident!("__scafra_route_handler_{route_index}");
-            route_index += 1;
-            let method_ident = &method.sig.ident;
-            let arguments = method
-                .sig
-                .inputs
+        let route_policy = attributes.policy.to_tokens();
+        // The first layer in the source is the outermost, as in a list read
+        // from the outside in.
+        let layers = shared_layers
+            .iter()
+            .chain(&attributes.layers)
+            .rev()
+            .map(|layer| quote!(.layer::<_, ::std::convert::Infallible>(#layer)))
+            .collect::<Vec<_>>();
+        let versions = if attributes.versions.is_empty() {
+            vec![quote!(<#controller as ::scafra::web::ControllerPrefix>::VERSION)]
+        } else {
+            attributes
+                .versions
                 .iter()
-                .skip(1)
-                .map(|argument| match argument {
-                    FnArg::Typed(argument) => match argument.pat.as_ref() {
-                        syn::Pat::Ident(pattern) => {
-                            Ok((pattern.ident.clone(), argument.ty.clone()))
-                        }
-                        _ => Err(Error::new_spanned(
-                            &argument.pat,
-                            "route extractor arguments must use a simple identifier pattern",
-                        )),
-                    },
-                    FnArg::Receiver(_) => Err(Error::new_spanned(
-                        argument,
-                        "only '&self' may be used as the controller receiver",
-                    )),
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let argument_names = arguments.iter().map(|(ident, _)| ident);
-            let argument_definitions = arguments.iter().map(|(ident, ty)| quote!(#ident: #ty));
-            let routing_function = format_ident!("{}", http_method);
-            let path_literal = LitStr::new(&path, Span::call_site());
-            let http_method_literal = LitStr::new(&http_method.to_uppercase(), Span::call_site());
-            let output = &method.sig.output;
-            let route_policy = route_policy.to_tokens();
-
-            handlers.push(quote! {
-                async fn #handler(
-                    extension: ::scafra::web::axum::extract::Extension<
-                        ::std::sync::Arc<Self>
-                    >,
-                    #(#argument_definitions),*
-                ) #output {
-                    extension.0.#method_ident(#(#argument_names),*).await
-                }
-            });
-            registrations.push(quote! {
-                let path = ::scafra::web::join_paths(
-                    <Self as ::scafra::web::ControllerPrefix>::PREFIX,
-                    #path_literal,
-                );
-                router = router.route(
-                    &path,
-                    ::scafra::web::axum::routing::#routing_function(Self::#handler)
-                        .layer(::scafra::web::axum::Extension(controller.clone()))
-                        .layer(::scafra::web::axum::middleware::from_fn(|request, next| {
-                            ::scafra::web::__private::authorize_route(request, next,
-                                ::scafra::web::RouteAuthorizationMetadata {
-                                    controller: stringify!(#controller),
-                                    method: #http_method_literal,
-                                    prefix: <Self as ::scafra::web::ControllerPrefix>::PREFIX,
-                                    path: #path_literal,
-                                    controller_policy: <Self as ::scafra::web::ControllerPrefix>::AUTHORIZATION_POLICY,
-                                    route_policy: #route_policy,
-                                })
-                        })),
-                );
-            });
-            metadata.push(quote! {
-                ::scafra::web::RouteMetadata {
-                    controller: stringify!(#controller),
-                    method: #http_method_literal,
-                    prefix: <#controller as ::scafra::web::ControllerPrefix>::PREFIX,
-                    path: #path_literal,
-                }
-            });
-            authorization_metadata.push(quote! {
+                .map(|version| quote!(#version))
+                .collect()
+        };
+        for (route, version) in attributes
+            .routes
+            .iter()
+            .flat_map(|route| versions.iter().map(move |version| (route, version)))
+        {
+            let prefix = quote! {
+                ::scafra::web::__versioned_prefix!(#written_prefix, #version)
+            };
+            let routing_function = route.method_ident();
+            let path_literal = &route.path;
+            let http_method_literal = route.method_literal();
+            let authorization = quote! {
                 ::scafra::web::RouteAuthorizationMetadata {
-                    controller: stringify!(#controller),
+                    controller: #controller_name,
                     method: #http_method_literal,
-                    prefix: <#controller as ::scafra::web::ControllerPrefix>::PREFIX,
+                    prefix: #prefix,
                     path: #path_literal,
                     controller_policy: <#controller as ::scafra::web::ControllerPrefix>::AUTHORIZATION_POLICY,
                     route_policy: #route_policy,
                 }
+            };
+            registrations.push(quote! {
+                let path = ::scafra::web::join_paths(#prefix, #path_literal);
+                router = router.route(
+                    &path,
+                    ::scafra::web::axum::routing::#routing_function(Self::#handler)
+                        #(#layers)*
+                        .layer::<_, ::std::convert::Infallible>((
+                            ::scafra::web::axum::Extension(controller.clone()),
+                            ::scafra::web::__private::route_guard(#authorization),
+                        )),
+                );
             });
+            metadata.push(quote! {
+                ::scafra::web::RouteMetadata {
+                    controller: #controller_name,
+                    method: #http_method_literal,
+                    prefix: #prefix,
+                    path: #path_literal,
+                }
+            });
+            authorization_metadata.push(authorization);
+            if let Some(limits) = &attributes.limits {
+                descriptions.push(limits.register(&controller_name, route, &prefix));
+            }
+            descriptions.push(register_version(
+                &controller_name,
+                route,
+                &prefix,
+                (&written_prefix, path_literal),
+                version,
+            ));
+            descriptions.push(describe(
+                &controller_name,
+                &prefix,
+                route,
+                &attributes.documentation,
+                &types,
+                &method.sig,
+            ));
         }
     }
 
@@ -246,147 +264,10 @@ pub(crate) fn expand_routes(
                 routes: #authorization_metadata_ident,
             }
         }
+
+        #(#descriptions)*
         }
     })
-}
-
-fn is_policy_attribute(attribute: &Attribute) -> bool {
-    attribute.path().is_ident("public")
-        || attribute.path().is_ident("authenticated")
-        || attribute.path().is_ident("roles")
-        || attribute.path().is_ident("scopes")
-}
-
-#[derive(Default)]
-struct RoutePolicyArgs {
-    explicit_mode: Option<RoutePolicyMode>,
-    role_groups: Vec<Vec<LitStr>>,
-    required_scopes: Vec<LitStr>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RoutePolicyMode {
-    Public,
-    Protected,
-}
-
-impl Parse for RoleNames {
-    fn parse(input: ParseStream<'_>) -> Result<Self> {
-        let names = Punctuated::<LitStr, Token![,]>::parse_terminated(input)?;
-        if names.is_empty() {
-            return Err(Error::new(input.span(), "at least one name is required"));
-        }
-        for name in &names {
-            if name.value().trim().is_empty()
-                || name.value().bytes().any(|byte| byte.is_ascii_whitespace())
-            {
-                return Err(Error::new_spanned(
-                    name,
-                    "role and scope names must be non-empty and contain no whitespace",
-                ));
-            }
-        }
-        Ok(Self(names.into_iter().collect()))
-    }
-}
-
-struct RoleNames(Vec<LitStr>);
-
-fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
-    let mut policy = RoutePolicyArgs::default();
-    for attribute in attributes
-        .iter()
-        .filter(|attribute| is_policy_attribute(attribute))
-    {
-        if attribute.path().is_ident("public") {
-            if !matches!(attribute.meta, syn::Meta::Path(_)) {
-                return Err(Error::new_spanned(attribute, "`public` takes no arguments"));
-            }
-            policy.set_mode(RoutePolicyMode::Public, attribute)?;
-        } else if attribute.path().is_ident("authenticated") {
-            if !matches!(attribute.meta, syn::Meta::Path(_)) {
-                return Err(Error::new_spanned(
-                    attribute,
-                    "`authenticated` takes no arguments",
-                ));
-            }
-            policy.set_mode(RoutePolicyMode::Protected, attribute)?;
-        } else if attribute.path().is_ident("roles") {
-            policy
-                .role_groups
-                .push(attribute.parse_args::<RoleNames>()?.0);
-        } else if attribute.path().is_ident("scopes") {
-            policy
-                .required_scopes
-                .extend(attribute.parse_args::<RoleNames>()?.0);
-        }
-    }
-    policy.finish()?;
-    Ok(policy)
-}
-
-impl RoutePolicyArgs {
-    fn set_mode(&mut self, mode: RoutePolicyMode, attribute: &Attribute) -> Result<()> {
-        if self.explicit_mode.replace(mode).is_some() {
-            return Err(Error::new_spanned(
-                attribute,
-                "route policy may declare `public` or `authenticated` only once",
-            ));
-        }
-        Ok(())
-    }
-
-    fn finish(&mut self) -> Result<()> {
-        let has_requirements = !self.role_groups.is_empty() || !self.required_scopes.is_empty();
-        if self.explicit_mode == Some(RoutePolicyMode::Public) && has_requirements {
-            return Err(Error::new(
-                proc_macro2::Span::call_site(),
-                "a public route cannot also require roles or scopes",
-            ));
-        }
-        if has_requirements && self.explicit_mode.is_none() {
-            self.explicit_mode = Some(RoutePolicyMode::Protected);
-        }
-        Ok(())
-    }
-
-    fn to_tokens(&self) -> proc_macro2::TokenStream {
-        let mode = match self.explicit_mode {
-            None => quote!(::scafra::web::AuthorizationMode::Inherit),
-            Some(RoutePolicyMode::Public) => quote!(::scafra::web::AuthorizationMode::Public),
-            Some(RoutePolicyMode::Protected) => {
-                quote!(::scafra::web::AuthorizationMode::Protected)
-            }
-        };
-        let role_groups = self.role_groups.iter().map(|group| quote!(&[#(#group),*]));
-        let scopes = &self.required_scopes;
-        quote! {
-            ::scafra::web::AuthorizationPolicy {
-                mode: #mode,
-                role_groups: &[#(#role_groups),*],
-                required_scopes: &[#(#scopes),*],
-            }
-        }
-    }
-}
-
-fn parse_route_attribute(attribute: &Attribute) -> Option<Result<(String, String)>> {
-    let method = if attribute.path().is_ident("get") {
-        "get"
-    } else if attribute.path().is_ident("post") {
-        "post"
-    } else if attribute.path().is_ident("put") {
-        "put"
-    } else if attribute.path().is_ident("delete") {
-        "delete"
-    } else {
-        return None;
-    };
-    Some(
-        attribute
-            .parse_args::<LitStr>()
-            .map(|path| (method.to_owned(), path.value())),
-    )
 }
 
 fn validate_handler_signature(method: &syn::ImplItemFn) -> Result<()> {

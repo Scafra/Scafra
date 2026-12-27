@@ -8,22 +8,45 @@ rust-version.workspace = true
 description = "Configurable HTTP security defaults for Scafra applications"
 
 [features]
+# Describes the configuration for editors.
+schema = ["dep:schemars", "scafra-foundation/schema"]
 default = []
-jwt = ["dep:jsonwebtoken", "dep:url"]
+jwt = ["dep:jsonwebtoken", "dep:sha2", "dep:url"]
 jwks = ["jwt", "dep:reqwest"]
 standard = ["jwks"]
+# Local users: Argon2id, and hashes from other systems.
+passwords = ["tokens", "dep:argon2", "dep:bcrypt", "dep:pbkdf2"]
+# Six digits from an app on a phone.
+totp = ["dep:totp-rs"]
+# Secrets for cookies, links in mails and API keys.
+tokens = ["dep:getrandom", "dep:sha2"]
+# Lets tests act as a user without credentials. Never needed in production.
+test = []
 
 [dependencies]
-scafra-foundation.workspace = true
+schemars = { workspace = true, optional = true }
+scafra-foundation = { workspace = true, features = ["clock"] }
+argon2 = { version = "0.6", optional = true }
+bcrypt = { version = "0.19", optional = true }
+getrandom = { version = "0.4", optional = true }
+pbkdf2 = { version = "0.13", features = ["hmac", "sha2"], optional = true }
+sha2 = { workspace = true, optional = true }
+totp-rs = { version = "6", default-features = false, features = ["std", "gen_secret", "otpauth", "qr"], optional = true }
 axum.workspace = true
 base64.workspace = true
 jsonwebtoken = { workspace = true, optional = true }
 inventory.workspace = true
 reqwest = { workspace = true, optional = true }
-url = { version = "2", optional = true }
+url = { version = "2.5.9", optional = true }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+jsonwebtoken = { workspace = true, features = ["use_pem"] }
 tower.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

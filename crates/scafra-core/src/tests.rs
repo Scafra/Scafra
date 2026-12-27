@@ -596,3 +596,193 @@ fn provider_failure_redacts_underlying_error_by_default() {
         .and_then(Error::source)
         .is_some_and(|source| source.is::<SecretProviderError>()));
 }
+
+#[test]
+fn a_failure_can_be_read_without_its_text() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut first = recording_hook("first", 0, "tests::first", &events);
+    first.shutdown_error = Some("cannot close");
+    let mut second = recording_hook("second", 1, "tests::second", &events);
+    second.start_error = Some("cannot open");
+    let mut application = Application::new(ApplicationContext::default())
+        .with_hook(first)
+        .with_hook(second);
+    let error = application.start().expect_err("the second hook fails");
+    let original = error.original_lifecycle_failure().expect("the first cause");
+    assert_eq!(original.metadata().name(), "second");
+    let shown = original.to_string();
+    assert!(
+        shown.contains("second") && shown.contains("tests::second"),
+        "{shown}"
+    );
+    let cleanup = error.lifecycle_cleanup_failures();
+    assert_eq!(cleanup.len(), 1);
+    assert_eq!(cleanup[0].participant().name(), "first");
+    let lifecycle = error.lifecycle().expect("a failure of the lifecycle");
+    assert_eq!(
+        lifecycle.reason(),
+        Some(scafra_foundation::ShutdownReason::StartupFailure)
+    );
+    assert_eq!(lifecycle.policy(), None);
+    assert_eq!(lifecycle.original_failure(), Some(original));
+
+    // What failed at the start can be started again, and what stopped cannot.
+    let mut application = Application::new(ApplicationContext::default()).with_hook(Hook);
+    application.start().expect("it starts");
+    let again = application.start().expect_err("it runs already");
+    assert!(again.lifecycle().is_none() && again.original_lifecycle_failure().is_none());
+    assert!(again.lifecycle_cleanup_failures().is_empty());
+    assert!(again.to_string().contains("cannot start"), "{again}");
+}
+
+#[test]
+fn failures_of_providers_keep_the_first_cause_and_what_could_not_be_closed() {
+    let failure = |provider| {
+        ProviderFailure::new(
+            provider,
+            GraphPhase::Construction,
+            "src/a.rs:1",
+            SecretProviderError,
+        )
+    };
+    let closing = || ProviderFailure::cleanup_failure("pool", "src/pool.rs:2", SecretProviderError);
+    let start = GraphError::startup_failure(failure("mail"), vec![closing()]);
+    let original = start.original_provider_failure().expect("the first cause");
+    assert_eq!(
+        (original.provider(), original.operation()),
+        ("mail", "construction")
+    );
+    assert_eq!(start.cleanup_failures().len(), 1);
+    assert_eq!(start.cleanup_failures()[0].provider(), "pool");
+    let shown = start.to_string();
+    assert!(
+        shown.contains("`mail`") && shown.contains("1 cleanup failure"),
+        "{shown}"
+    );
+
+    let stop = GraphError::shutdown_failure(vec![closing(), closing()]);
+    assert!(stop.original_provider_failure().is_none());
+    assert_eq!(stop.cleanup_failures().len(), 2);
+    let shown = format!("{stop} {stop:?} {}", stop.cleanup_failures()[0]);
+    assert!(
+        shown.contains("2 failure") && shown.contains("`pool`"),
+        "{shown}"
+    );
+    assert!(!shown.contains("secret provider detail"), "{shown}");
+}
+
+/// Counts how often it is closed.
+#[derive(Debug, Default)]
+struct Connection(std::sync::atomic::AtomicUsize);
+
+impl AsyncResource for Connection {
+    type ShutdownError = std::convert::Infallible;
+
+    async fn shutdown(
+        &self,
+        _: scafra_foundation::ShutdownReason,
+        _: scafra_foundation::ShutdownPolicy,
+    ) -> Result<(), Self::ShutdownError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_lazy_component_is_made_once_by_the_first_that_succeeds() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let made = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&made);
+    let lazy = Lazy::new("connection", move || {
+        let number = count.fetch_add(1, Ordering::Relaxed);
+        async move {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            if number == 0 {
+                return Err(BoxError::from("secret provider detail"));
+            }
+            Ok(Arc::new(Connection::default()))
+        }
+    });
+    let stop = |lazy: Lazy<Connection>| async move {
+        let policy = scafra_foundation::ShutdownPolicy::default();
+        let reason = scafra_foundation::ShutdownReason::Signal;
+        lazy.request_shutdown(reason);
+        let Ok(()) = lazy.shutdown(reason, policy).await;
+    };
+    // Nothing to close, and closing does not make it.
+    stop(lazy.clone()).await;
+    assert_eq!(made.load(Ordering::Relaxed), 0);
+
+    let error = lazy.get().await.expect_err("the first time fails");
+    assert_eq!(error.provider, "connection");
+    assert!(!error.to_string().contains("secret"), "{error}");
+    assert!(lazy.created().is_none());
+
+    let (left, right) = tokio::join!(lazy.get(), lazy.get());
+    assert!(Arc::ptr_eq(
+        &left.expect("made"),
+        &right.expect("the same one")
+    ));
+    assert_eq!(made.load(Ordering::Relaxed), 2);
+    stop(lazy.clone()).await;
+    let connection = lazy.created().expect("it was made");
+    assert_eq!(connection.0.load(Ordering::Relaxed), 1);
+    assert!(format!("{lazy:?}").contains("created: true"));
+
+    let ready = Lazy::ready(Arc::new(7));
+    assert_eq!(*ready.get().await.expect("it exists"), 7);
+}
+
+#[test]
+fn the_configuration_has_to_choose_exactly_one() {
+    use crate::__private::check_choice;
+    let choices = |smtp, log| {
+        [
+            ("smtp", "mail.kind = smtp", smtp),
+            ("log", "mail.kind = log", log),
+        ]
+    };
+    assert!(check_choice("Mailer", &choices(true, false), false).is_ok());
+    assert!(check_choice("Mailer", &choices(false, false), true).is_ok());
+    let none = check_choice("Mailer", &choices(false, false), false).expect_err("nothing");
+    assert_eq!(
+        none.to_string(),
+        "the configuration selects no `Mailer`; the choices are \
+         `smtp` when `mail.kind = smtp`, `log` when `mail.kind = log`"
+    );
+    let both = check_choice("Mailer", &choices(true, true), true).expect_err("two");
+    assert!(
+        both.to_string().contains("more than one `Mailer`"),
+        "{both}"
+    );
+}
+
+#[test]
+fn modules_that_need_each_other_are_found() {
+    let module = |name, uses| ModuleExplanation {
+        name,
+        source: "src/lib.rs:1",
+        uses,
+    };
+    let explanation = |modules: Vec<ModuleExplanation>| GraphExplanation {
+        components: &[],
+        left_out: &[],
+        modules: modules.leak(),
+    };
+    let circle = explanation(vec![
+        module("shop", &[("orders", "a.rs:1")]),
+        module("orders", &[("stock", "b.rs:1"), ("billing", "b.rs:2")]),
+        module("stock", &[]),
+        module("billing", &[("orders", "c.rs:1")]),
+    ]);
+    assert_eq!(
+        circle.module_cycle(),
+        Some(vec!["orders", "billing", "orders"])
+    );
+    let line = explanation(vec![
+        module("shop", &[("orders", "a.rs:1"), ("stock", "a.rs:2")]),
+        module("orders", &[("stock", "b.rs:1")]),
+        module("stock", &[]),
+    ]);
+    assert_eq!(line.module_cycle(), None);
+}

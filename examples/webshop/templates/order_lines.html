@@ -1,0 +1,16 @@
+<div class="order">
+<section>
+<h2>What</h2>
+<ul class="short">
+{% for line in lines %}
+<li><span>{{ line.quantity }} × {{ line.name }}</span><span>{{ line.price() }}</span></li>
+{% endfor %}
+<li><span>Delivery</span><span>{{ order.delivery() }}</span></li>
+<li class="total"><span>Total</span><span>{{ order.total() }}</span></li>
+</ul>
+</section>
+<section>
+<h2>Where</h2>
+<address>{{ order.name }}<br>{{ order.address }}<br>{{ order.postcode }} {{ order.city }}<br>{{ order.email }}</address>
+</section>
+</div>

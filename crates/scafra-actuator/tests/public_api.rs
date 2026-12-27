@@ -11,7 +11,7 @@ async fn public_root_imports_build_both_compatibility_and_graph_scoped_routers()
     let legacy_router = router(&config);
     let graph_router = router_with_health_registry(&config, HealthRegistry::new())
         .expect("the public graph-scoped constructor should build");
-    assert_eq!(reserved_routes(&config).len(), 12);
+    assert_eq!(reserved_routes(&config).len(), 14);
 
     let response = graph_router
         .oneshot(

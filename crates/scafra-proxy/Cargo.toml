@@ -1,0 +1,19 @@
+[package]
+name = "scafra-proxy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Puts a Scafra application in front of an old system, and takes over one route at a time"
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false }
+jsonwebtoken.workspace = true
+reqwest = { workspace = true, features = ["stream"] }
+scafra = { workspace = true, features = ["security"] }
+serde.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
+tracing.workspace = true
+url = "2.5.9"

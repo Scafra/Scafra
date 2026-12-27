@@ -1,0 +1,18 @@
+@namespace Bench
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Products</title></head>
+<body>
+<h1>Products</h1>
+<table>
+<tr><th>Number</th><th>Name</th><th>Price</th></tr>
+@foreach (var product in Products)
+{<tr><td>@product.Id</td><td>@product.Name</td><td>@product.Price</td></tr>
+}</table>
+</body>
+</html>
+
+@code {
+    [Parameter, EditorRequired]
+    public List<Product> Products { get; set; } = [];
+}

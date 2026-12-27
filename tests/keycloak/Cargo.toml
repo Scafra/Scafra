@@ -1,0 +1,21 @@
+[package]
+name = "keycloak"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Signs in with a real Keycloak in a container"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["security"] }
+scafra-security-oidc = { path = "../../crates/scafra-security-oidc" }
+scafra-session = { path = "../../crates/scafra-session" }
+
+[dev-dependencies]
+jsonwebtoken = "9"
+reqwest = { version = "0.12", default-features = false, features = ["cookies", "json"] }
+scafra = { path = "../../crates/scafra", features = ["test"] }
+serde_json = "1"
+tokio = { version = "1", features = ["net", "rt"] }

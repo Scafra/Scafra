@@ -1,0 +1,17 @@
+[package]
+name = "scafra-devui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Shows what a Scafra application does while it is developed"
+
+[dependencies]
+axum.workspace = true
+scafra-foundation = { workspace = true, features = ["clock"] }
+serde_json.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+tower.workspace = true

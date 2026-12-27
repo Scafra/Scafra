@@ -7,14 +7,22 @@ repository.workspace = true
 rust-version.workspace = true
 description = "Spring Boot-style operational endpoints for Scafra"
 
+[features]
+# Describes the configuration for editors.
+schema = ["dep:schemars", "scafra-foundation/schema"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 scafra-foundation.workspace = true
 axum.workspace = true
 inventory.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tower.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

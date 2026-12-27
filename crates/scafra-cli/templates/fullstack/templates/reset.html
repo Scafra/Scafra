@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Choose a new password{% endblock %}
+{% block main %}
+<h1>Choose a new password</h1>
+<form method="post" class="card">
+{{ form.error_text("") }}
+<label for="password">New password</label>
+<input id="password" type="password" autocomplete="new-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Change the password</button>
+</form>
+<p><a href="/password/forgot">Ask for a new link</a></p>
+{% endblock %}

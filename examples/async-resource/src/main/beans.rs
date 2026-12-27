@@ -7,7 +7,7 @@ use std::{
     },
 };
 
-use scafra::{bean, AsyncResource, ShutdownPolicy, ShutdownReason};
+use scafra::{provides, AsyncResource, ShutdownPolicy, ShutdownReason};
 use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 use tokio::{
     sync::{watch, Mutex as AsyncMutex, Notify},
@@ -195,7 +195,7 @@ impl Drop for Worker {
     }
 }
 
-#[bean]
+#[provides]
 pub async fn database_pool() -> Result<DatabasePool, ResourceError> {
     record("database.initialize");
     let pool = SqlitePoolOptions::new()
@@ -217,7 +217,7 @@ pub async fn database_pool() -> Result<DatabasePool, ResourceError> {
     Ok(DatabasePool { pool })
 }
 
-#[bean]
+#[provides]
 pub async fn service_client(pool: Arc<DatabasePool>) -> Result<ServiceClient, ResourceError> {
     record("client.initialize");
     tokio::task::yield_now().await;
@@ -233,7 +233,7 @@ pub async fn service_client(pool: Arc<DatabasePool>) -> Result<ServiceClient, Re
     Ok(ServiceClient { _pool: pool })
 }
 
-#[bean]
+#[provides]
 pub async fn worker(client: Arc<ServiceClient>) -> Result<Worker, ResourceError> {
     record("worker.initialize");
     tokio::task::yield_now().await;

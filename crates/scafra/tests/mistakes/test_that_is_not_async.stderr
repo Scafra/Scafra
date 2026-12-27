@@ -1,0 +1,6 @@
+error: a `#[scafra::test]` function must be async
+         help: `scafra explain SCF0204` tells more
+ --> tests/mistakes/test_that_is_not_async.rs:2:1
+  |
+2 | fn orders_are_listed() {}
+  | ^^

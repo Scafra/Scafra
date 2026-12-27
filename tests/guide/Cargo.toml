@@ -1,0 +1,30 @@
+[package]
+name = "guide"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "The code of docs/guide.md, which scripts/guide-code.py copies from here"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+greeting-kit = { path = "../greeting-kit" }
+scafra = { path = "../../crates/scafra", features = ["sqlite", "openapi", "actuator", "accounts", "jobs"] }
+scafra-cache = { path = "../../crates/scafra-cache" }
+scafra-client = { path = "../../crates/scafra-client" }
+scafra-graphql = { path = "../../crates/scafra-graphql" }
+scafra-languages = { path = "../../crates/scafra-languages" }
+scafra-mail = { path = "../../crates/scafra-mail" }
+scafra-mcp = { path = "../../crates/scafra-mcp" }
+scafra-messaging = { path = "../../crates/scafra-messaging", features = ["outbox", "web"] }
+scafra-session = { path = "../../crates/scafra-session" }
+scafra-views = { path = "../../crates/scafra-views" }
+askama = "0.16"
+async-graphql = { version = "7.2.1", default-features = false }
+reqwest = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[dev-dependencies]
+scafra = { path = "../../crates/scafra", features = ["test"] }

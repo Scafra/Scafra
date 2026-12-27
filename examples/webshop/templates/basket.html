@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Basket · Nordhus{% endblock %}
+{% block main %}
+<h1>Basket</h1>
+{% if bill.lines.is_empty() %}
+<p>There is nothing in it yet. <a href="/">See what we have</a>.</p>
+{% else %}
+<ul class="lines">
+{% for line in bill.lines %}
+<li>
+<img src="{{ line.product.picture() }}" alt="" width="88" height="88">
+<div class="what">
+<a href="/products/{{ line.product.id }}">{{ line.product.name }}</a>
+<span class="quiet">{{ line.product.price() }} each</span>
+{% if line.is_missing() %}<p class="field-error">{% if line.product.stock == 0 %}Sold out. Take it out to go on.{% else %}Only {{ line.product.stock }} left. Choose fewer to go on.{% endif %}</p>{% endif %}
+</div>
+<form method="post" action="/basket/{{ line.product.id }}">
+<label class="hidden" for="quantity-{{ line.product.id }}">How many of {{ line.product.name }}</label>
+<input id="quantity-{{ line.product.id }}" name="quantity" type="number" min="0" max="20" value="{{ line.quantity }}" required>
+<button class="second">Change</button>
+</form>
+<form method="post" action="/basket/{{ line.product.id }}">
+<input type="hidden" name="quantity" value="0">
+<button class="link" aria-label="Remove {{ line.product.name }}">Remove</button>
+</form>
+<span class="amount">{{ line.price() }}</span>
+</li>
+{% endfor %}
+</ul>
+{% include "sums.html" %}
+{% if bill.can_be_bought() %}<p class="next"><a class="button" href="/checkout">Go to the checkout</a></p>{% endif %}
+{% endif %}
+{% endblock %}

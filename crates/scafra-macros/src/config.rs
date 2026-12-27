@@ -1,3 +1,4 @@
+use crate::validate::{documentation, public_name, serde_flag, serde_option};
 use proc_macro::TokenStream;
 use proc_macro2::Span;
 use quote::quote;
@@ -21,15 +22,27 @@ pub(crate) fn expand_config(input: TokenStream) -> Result<proc_macro2::TokenStre
     };
     let prefix =
         parse_config_prefix(&input.attrs)?.unwrap_or_else(|| LitStr::new("", Span::call_site()));
-    let validations = config_validations(data)?;
+    let mut validations = config_validations(data, &prefix.value())?;
+    validations.extend(rules(&input.attrs, data, &prefix.value())?);
+
+    let (fields, open) = config_fields(&input.attrs, data)?;
 
     Ok(quote! {
         impl ::scafra::config::Config for #ident {
             type Error = ::scafra::config::ValidationError;
 
             fn validate(&self) -> ::std::result::Result<(), Self::Error> {
+                self.validation_problems()
+                    .into_iter()
+                    .next()
+                    .map_or(::std::result::Result::Ok(()), ::std::result::Result::Err)
+            }
+
+            fn validation_problems(&self) -> ::std::vec::Vec<::scafra::config::ValidationError> {
+                #[allow(unused_mut)]
+                let mut problems = ::std::vec::Vec::new();
                 #(#validations)*
-                ::std::result::Result::Ok(())
+                problems
             }
 
             fn validation_details(
@@ -40,13 +53,103 @@ pub(crate) fn expand_config(input: TokenStream) -> Result<proc_macro2::TokenStre
         }
 
         impl #ident {
+            /// The section of the configuration that this is read from.
             pub const CONFIG_PREFIX: &'static str = #prefix;
         }
 
         impl ::scafra::config::ConfigProperties for #ident {
             const CONFIG_PREFIX: &'static str = #prefix;
         }
+
+        ::scafra::core::__private::inventory::submit! {
+            ::scafra::config::ConfigNamespace {
+                prefix: #prefix,
+                fields: &[#(#fields),*],
+                open: #open,
+                defaults: || {
+                    #[allow(unused_imports)]
+                    use ::scafra::config::NoDefaults as _;
+                    ::scafra::config::DefaultsOf::<#ident>::new().defaults()
+                },
+            }
+        }
     })
+}
+
+/// The rules of `#[validate]`, which are the same as for a request.
+fn rules(
+    attrs: &[Attribute],
+    data: &DataStruct,
+    prefix: &str,
+) -> Result<Vec<proc_macro2::TokenStream>> {
+    let rules = crate::validate::checks(attrs, &data.fields)?;
+    Ok(rules
+        .into_iter()
+        .map(|(name, check)| {
+            let key = match prefix {
+                "" => name,
+                prefix => format!("{prefix}.{name}"),
+            };
+            quote! {{
+                #[allow(
+                    unused_variables,
+                    clippy::manual_range_contains,
+                    clippy::nonminimal_bool,
+                    clippy::unnecessary_map_or
+                )]
+                {
+                    let path = #prefix;
+                    let mut found = ::scafra::foundation::FieldErrors::new();
+                    let errors = &mut found;
+                    #check
+                    for error in found.0 {
+                        let below = error.field.strip_prefix(#key).unwrap_or_default();
+                        let below = below.trim_start_matches('.');
+                        problems.push(::scafra::config::ValidationError {
+                            field: #key,
+                            message: if below.is_empty() {
+                                error.message
+                            } else {
+                                ::std::format!("`{below}` {}", error.message)
+                            },
+                        });
+                    }
+                }
+            }}
+        })
+        .collect())
+}
+
+/// Name, comment and type of each field, and whether other keys can occur.
+fn config_fields(
+    attrs: &[Attribute],
+    data: &DataStruct,
+) -> Result<(Vec<proc_macro2::TokenStream>, bool)> {
+    let Fields::Named(named) = &data.fields else {
+        return Ok((Vec::new(), true));
+    };
+    let rename_all = serde_option(attrs, "rename_all", "deserialize")?;
+    let mut fields = Vec::new();
+    // The only field of such a struct has no name of its own.
+    let mut open = serde_flag(attrs, "transparent")?;
+    for field in &named.named {
+        open |= serde_flag(&field.attrs, "flatten")?;
+        let name = public_name(field, rename_all.as_deref())?;
+        let documentation = documentation(&field.attrs);
+        let ty = &field.ty;
+        let kind = quote!(#ty).to_string();
+        let required = parse_required_field_option(&field.attrs)?.is_some();
+        let names = serde_option(&field.attrs, "alias", "deserialize")?;
+        for name in std::iter::once(name).chain(names) {
+            fields.push(quote!(::scafra::config::ConfigField {
+                name: #name,
+                documentation: #documentation,
+                kind: #kind,
+                required: #required,
+            }));
+        }
+    }
+    Ok((fields, open))
 }
 
 fn reject_config_generics(generics: &syn::Generics) -> Result<()> {
@@ -121,7 +224,7 @@ enum RequiredFieldKind {
     Option,
 }
 
-fn config_validations(data: &DataStruct) -> Result<Vec<proc_macro2::TokenStream>> {
+fn config_validations(data: &DataStruct, prefix: &str) -> Result<Vec<proc_macro2::TokenStream>> {
     match &data.fields {
         Fields::Named(fields) => fields
             .named
@@ -134,19 +237,24 @@ fn config_validations(data: &DataStruct) -> Result<Vec<proc_macro2::TokenStream>
                     .ident
                     .as_ref()
                     .expect("named config field has an identifier");
+                let key = if prefix.is_empty() {
+                    field_name.to_string()
+                } else {
+                    format!("{prefix}.{field_name}")
+                };
                 let validation = match required_field_kind(&field.ty) {
                     Some(RequiredFieldKind::String) => quote! {
                         if self.#field_name.trim().is_empty() {
-                            return ::std::result::Result::Err(::scafra::config::ValidationError {
-                                field: stringify!(#field_name),
+                            problems.push(::scafra::config::ValidationError {
+                                field: #key,
                                 message: "must not be blank".to_owned(),
                             });
                         }
                     },
                     Some(RequiredFieldKind::Option) => quote! {
                         if self.#field_name.is_none() {
-                            return ::std::result::Result::Err(::scafra::config::ValidationError {
-                                field: stringify!(#field_name),
+                            problems.push(::scafra::config::ValidationError {
+                                field: #key,
                                 message: "must be present".to_owned(),
                             });
                         }

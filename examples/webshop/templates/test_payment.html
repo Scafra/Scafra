@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Test payment · Nordhus{% endblock %}
+{% block main %}
+<h1>Pay {{ order.total() }}</h1>
+<p>This page stands in for a provider of payments. No money moves.</p>
+<div class="buttons">
+<form method="post" action="/payments/test/{{ order.secret }}/pay"><button>Pay</button></form>
+<form method="post" action="/payments/test/{{ order.secret }}/refuse"><button class="second">Refuse the payment</button></form>
+</div>
+{% endblock %}

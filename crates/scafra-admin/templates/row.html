@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block content %}
+{% if !facts.is_empty() %}
+<dl>{% for fact in facts %}<dt>{{ fact.title }}</dt><dd>{% if let Some(address) = fact.address %}<a href="{{ address }}">{{ fact.text }}</a>{% else %}{{ fact.text }}{% endif %}</dd>{% endfor %}</dl>
+{% endif %}
+{% if !inputs.is_empty() %}
+<form class="fields" method="post">
+{% if !seen.is_empty() %}<input type="hidden" name="seen" value="{{ seen }}">{% endif %}
+{% for input in inputs %}
+<div>
+<label for="{{ input.name }}">{{ input.title }}{% if input.optional %} <span class="quiet">optional</span>{% endif %}</label>
+{% match input.control %}
+{% when Control::Choice with (choices) %}<select id="{{ input.name }}" name="{{ input.name }}"{{ input.described }}>
+{% if input.optional || input.value.is_empty() %}<option value=""></option>{% endif %}
+{% for choice in choices %}<option value="{{ choice }}"{% if *choice == input.value %} selected{% endif %}>{{ choice }}</option>{% endfor %}</select>
+{% when Control::Switch %}<input type="checkbox" id="{{ input.name }}" name="{{ input.name }}" value="true"{% if input.value == "true" %} checked{% endif %}{{ input.described }}>
+{% when Control::Long %}<textarea id="{{ input.name }}" name="{{ input.name }}" rows="6"{{ input.described }}>
+{{ input.value }}</textarea>
+{% when Control::Line with { kind, longest } %}<input type="text"{% if *kind == "decimal" || *kind == "numeric" %} inputmode="{{ kind }}"{% endif %} id="{{ input.name }}" name="{{ input.name }}" value="{{ input.value }}"{% if !input.example.is_empty() %} placeholder="{{ input.example }}"{% endif %}{% if let Some(longest) = longest %} maxlength="{{ longest }}"{% endif %}{{ input.described }}>
+{% endmatch %}
+{% if !input.help.is_empty() %}<p class="quiet" id="{{ input.name }}-help">{{ input.help }}</p>{% endif %}
+{% if !input.error.is_empty() %}<p class="bad" id="{{ input.name }}-error">{{ input.error }}</p>{% endif %}
+</div>
+{% endfor %}
+<button>Save</button>
+</form>
+{% endif %}
+{% for button in buttons %}<form class="action" method="post" action="{{ button.address }}"><button>{{ button.title }}</button></form>{% endfor %}
+{% if let Some(address) = delete %}<p><a class="bad" href="{{ address }}">Delete</a></p>{% endif %}
+{% endblock %}

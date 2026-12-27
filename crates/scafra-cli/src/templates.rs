@@ -7,6 +7,19 @@ use crate::{
     filesystem::local_dependency,
 };
 
+/// Without line numbers for the dependencies the first build is a sixth
+/// shorter. A stack trace still names their functions.
+const PROFILES: &str = r#"[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+"#;
+
 pub(crate) const STANDARD_DIRECTORIES: &[&str] = &[
     "src",
     "src/main",
@@ -27,7 +40,19 @@ pub(crate) fn template_files(
     kind: ApplicationKind,
     features: &[Capability],
 ) -> Result<Vec<(&'static str, String)>> {
-    let mut selected = std::collections::BTreeSet::from(["web"]);
+    if kind == ApplicationKind::Crud {
+        return crud_files(project, package_name, features);
+    }
+    if kind == ApplicationKind::Extension {
+        return extension_files(project, package_name);
+    }
+    if kind == ApplicationKind::Fullstack {
+        return fullstack_files(project, package_name, features);
+    }
+    if matches!(kind, ApplicationKind::Worker | ApplicationKind::Cli) {
+        return program_files(project, package_name, kind, features);
+    }
+    let mut selected = std::collections::BTreeSet::from(["mimalloc", "web"]);
     selected.extend(features.iter().map(|feature| feature.as_str()));
     let selected = selected
         .into_iter()
@@ -58,11 +83,16 @@ pub(crate) fn template_files(
         ""
     };
     let cargo_toml = format!(
-        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n{scafra_dependency}\n{serde_dependency}\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n"
+        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n{scafra_dependency}\n{serde_dependency}\n[build-dependencies]\n{}\n\n{PROFILES}",
+        dependency(project, "scafra-build", &[])?,
     );
 
     let mut files = vec![
         ("Cargo.toml", cargo_toml),
+        (
+            "build.rs",
+            include_str!("../templates/crud/build.rs.txt").to_owned(),
+        ),
         ("src/resources/application.yaml", configuration),
         (
             "src/main.rs",
@@ -71,14 +101,350 @@ pub(crate) fn template_files(
         ("README.md", project_readme(kind)),
     ];
 
+    let has_openapi = features
+        .iter()
+        .any(|feature| matches!(feature, Capability::Openapi | Capability::StarterApi));
     match kind {
         ApplicationKind::Web => add_web_files(&mut files),
-        ApplicationKind::Api => add_api_files(&mut files),
+        ApplicationKind::Api => add_api_files(&mut files, has_openapi),
         ApplicationKind::Service => add_service_files(&mut files),
-        ApplicationKind::Monolith => add_monolith_files(&mut files),
+        ApplicationKind::Monolith => add_monolith_files(&mut files, has_openapi),
+        // Written above.
+        ApplicationKind::Crud
+        | ApplicationKind::Fullstack
+        | ApplicationKind::Worker
+        | ApplicationKind::Cli
+        | ApplicationKind::Extension => {}
     }
 
     Ok(files)
+}
+
+/// `scafra = { path = "..." }` in a checkout and a version otherwise.
+fn dependency(project: &Path, name: &str, features: &[&str]) -> Result<String> {
+    let source = match local_dependency(project, name)? {
+        Some(dependency) => dependency.trim_end_matches(" }").to_owned(),
+        None => format!("{name} = {{ version = \"{}\"", env!("CARGO_PKG_VERSION")),
+    };
+    if features.is_empty() {
+        return Ok(format!("{source} }}"));
+    }
+    let features = features
+        .iter()
+        .map(|feature| format!("\"{feature}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Ok(format!("{source}, features = [{features}] }}"))
+}
+
+fn crud_files(
+    project: &Path,
+    package_name: &str,
+    features: &[Capability],
+) -> Result<Vec<(&'static str, String)>> {
+    let mut selected = std::collections::BTreeSet::from(["mimalloc", "starter-api"]);
+    selected.extend(features.iter().map(|feature| feature.as_str()));
+    let selected = selected.into_iter().collect::<Vec<_>>();
+    let manifest = format!(
+        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n{}\nserde = {{ version = \"1\", features = [\"derive\"] }}\n\n[dev-dependencies]\n{}\n\n[build-dependencies]\n{}\n\n{PROFILES}",
+        dependency(project, "scafra", &selected)?,
+        dependency(project, "scafra", &["test"])?,
+        dependency(project, "scafra-build", &[])?,
+    );
+    let text = |text: &str| text.to_owned();
+    Ok(vec![
+        ("Cargo.toml", manifest),
+        (
+            "build.rs",
+            text(include_str!("../templates/crud/build.rs.txt")),
+        ),
+        (
+            "src/main.rs",
+            text(include_str!("../templates/crud/main.rs.txt")),
+        ),
+        (
+            "src/tasks.rs",
+            text(include_str!("../templates/crud/tasks.rs.txt")),
+        ),
+        (
+            "src/tests.rs",
+            text(include_str!("../templates/crud/tests.rs.txt")),
+        ),
+        (
+            "migrations/0001_create_tasks.sql",
+            text(include_str!("../templates/crud/migration.sql")),
+        ),
+        (
+            "application.yaml",
+            text(include_str!("../templates/crud/application.yaml")),
+        ),
+        (
+            "application-dev.yaml",
+            text(include_str!("../templates/crud/application-dev.yaml")),
+        ),
+        (
+            "application-test.yaml",
+            text(include_str!("../templates/crud/application-test.yaml")),
+        ),
+        (
+            "application-production.yaml",
+            text(include_str!(
+                "../templates/crud/application-production.yaml"
+            )),
+        ),
+        (".gitignore", text("/target\n")),
+        (
+            "README.md",
+            include_str!("../templates/crud/README.md").replace("{{NAME}}", package_name),
+        ),
+    ])
+}
+
+/// Where each file goes. `__NAME__` is the name of the application.
+const FULLSTACK: &[(&str, &str)] = &[
+    (
+        "migrations/0001_create_accounts.sql",
+        include_str!("../templates/fullstack/migrations/accounts.sql"),
+    ),
+    (
+        "migrations/0002_create_notes.sql",
+        include_str!("../templates/fullstack/migrations/notes.sql"),
+    ),
+    (
+        "src/accounts.rs",
+        include_str!("../templates/fullstack/src/accounts.rs.txt"),
+    ),
+    (
+        "src/letters.rs",
+        include_str!("../templates/fullstack/src/letters.rs.txt"),
+    ),
+    (
+        "src/main.rs",
+        include_str!("../templates/fullstack/src/main.rs.txt"),
+    ),
+    (
+        "src/notes.rs",
+        include_str!("../templates/fullstack/src/notes.rs.txt"),
+    ),
+    (
+        "src/pages.rs",
+        include_str!("../templates/fullstack/src/pages.rs.txt"),
+    ),
+    (
+        "src/settings.rs",
+        include_str!("../templates/fullstack/src/settings.rs.txt"),
+    ),
+    (
+        "src/sign_in.rs",
+        include_str!("../templates/fullstack/src/sign_in.rs.txt"),
+    ),
+    (
+        "src/tests.rs",
+        include_str!("../templates/fullstack/src/tests.rs.txt"),
+    ),
+    (
+        "templates/account.html",
+        include_str!("../templates/fullstack/templates/account.html"),
+    ),
+    (
+        "templates/base.html",
+        include_str!("../templates/fullstack/templates/base.html"),
+    ),
+    (
+        "templates/code.html",
+        include_str!("../templates/fullstack/templates/code.html"),
+    ),
+    (
+        "templates/confirm.html",
+        include_str!("../templates/fullstack/templates/confirm.html"),
+    ),
+    (
+        "templates/error.html",
+        include_str!("../templates/fullstack/templates/error.html"),
+    ),
+    (
+        "templates/forgot.html",
+        include_str!("../templates/fullstack/templates/forgot.html"),
+    ),
+    (
+        "templates/login.html",
+        include_str!("../templates/fullstack/templates/login.html"),
+    ),
+    (
+        "templates/mail.html",
+        include_str!("../templates/fullstack/templates/mail.html"),
+    ),
+    (
+        "templates/message.html",
+        include_str!("../templates/fullstack/templates/message.html"),
+    ),
+    (
+        "templates/notes.html",
+        include_str!("../templates/fullstack/templates/notes.html"),
+    ),
+    (
+        "templates/recovery_codes.html",
+        include_str!("../templates/fullstack/templates/recovery_codes.html"),
+    ),
+    (
+        "templates/register.html",
+        include_str!("../templates/fullstack/templates/register.html"),
+    ),
+    (
+        "templates/remove_second_factor.html",
+        include_str!("../templates/fullstack/templates/remove_second_factor.html"),
+    ),
+    (
+        "templates/reset.html",
+        include_str!("../templates/fullstack/templates/reset.html"),
+    ),
+    (
+        "templates/second_factor.html",
+        include_str!("../templates/fullstack/templates/second_factor.html"),
+    ),
+    (
+        "templates/signed_in.html",
+        include_str!("../templates/fullstack/templates/signed_in.html"),
+    ),
+    (
+        "static/app.css",
+        include_str!("../templates/fullstack/static/app.css"),
+    ),
+    (
+        "application.yaml",
+        include_str!("../templates/fullstack/application.yaml"),
+    ),
+    (
+        "application-dev.yaml",
+        include_str!("../templates/fullstack/application-dev.yaml"),
+    ),
+    (
+        "application-test.yaml",
+        include_str!("../templates/fullstack/application-test.yaml"),
+    ),
+    (
+        "application-production.yaml",
+        include_str!("../templates/fullstack/application-production.yaml"),
+    ),
+    (
+        "README.md",
+        include_str!("../templates/fullstack/README.md"),
+    ),
+];
+
+/// Shared with `scafra add views`.
+pub(crate) const HTMX: &str = include_str!("../templates/htmx.min.js");
+pub(crate) const HTMX_LICENSE: &str = include_str!("../templates/htmx.LICENSE");
+
+fn fullstack_files(
+    project: &Path,
+    package_name: &str,
+    features: &[Capability],
+) -> Result<Vec<(&'static str, String)>> {
+    let mut selected = std::collections::BTreeSet::from([
+        "accounts", "actuator", "devui", "jobs", "mimalloc", "security", "sqlite", "web",
+    ]);
+    selected.extend(features.iter().map(|feature| feature.as_str()));
+    let selected = selected.into_iter().collect::<Vec<_>>();
+    let manifest = format!(
+        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\naskama = \"0.16\"\n{}\n{}\n{}\n{}\nserde = {{ version = \"1\", features = [\"derive\"] }}\n\n[dev-dependencies]\n{}\n\n[build-dependencies]\n{}\n\n{PROFILES}",
+        dependency(project, "scafra", &selected)?,
+        dependency(project, "scafra-mail", &[])?,
+        dependency(project, "scafra-session", &["database"])?,
+        dependency(project, "scafra-views", &[])?,
+        dependency(project, "scafra", &["test"])?,
+        dependency(project, "scafra-build", &[])?,
+    );
+    let mut files = vec![
+        ("Cargo.toml", manifest),
+        (
+            "build.rs",
+            include_str!("../templates/crud/build.rs.txt").to_owned(),
+        ),
+        (".gitignore", "/target\n*.db\n*.db-*\n".to_owned()),
+        ("static/htmx.min.js", HTMX.to_owned()),
+        ("static/htmx.LICENSE", HTMX_LICENSE.to_owned()),
+    ];
+    for (path, text) in FULLSTACK {
+        files.push((path, text.replace("__NAME__", package_name)));
+    }
+    Ok(files)
+}
+
+/// A library, and a small application that uses it.
+fn extension_files(project: &Path, package_name: &str) -> Result<Vec<(&'static str, String)>> {
+    let library = package_name.replace('-', "_");
+    let write = |text: &str| {
+        text.replace("__NAME__", package_name)
+            .replace("__LIBRARY__", &library)
+    };
+    let manifest = write(include_str!("../templates/extension/Cargo.toml.txt"))
+        .replace("__SCAFRA__", &dependency(project, "scafra", &[])?);
+    Ok(vec![
+        ("Cargo.toml", manifest),
+        (
+            "src/lib.rs",
+            write(include_str!("../templates/extension/lib.rs.txt")),
+        ),
+        (
+            "example/Cargo.toml",
+            write(include_str!("../templates/extension/example.toml.txt")),
+        ),
+        (
+            "example/src/main.rs",
+            write(include_str!("../templates/extension/example.rs.txt")),
+        ),
+        (
+            "example/application.yaml",
+            write(include_str!("../templates/extension/application.yaml")),
+        ),
+        (".gitignore", "/target\n".to_owned()),
+        (
+            "README.md",
+            write(include_str!("../templates/extension/README.md")),
+        ),
+    ])
+}
+
+/// Programs without a web server.
+fn program_files(
+    project: &Path,
+    package_name: &str,
+    kind: ApplicationKind,
+    features: &[Capability],
+) -> Result<Vec<(&'static str, String)>> {
+    let mut selected = std::collections::BTreeSet::from(["worker"]);
+    if kind == ApplicationKind::Worker {
+        selected.insert("mimalloc");
+    }
+    selected.extend(features.iter().map(|feature| feature.as_str()));
+    let selected = selected.into_iter().collect::<Vec<_>>();
+    let (main, readme, configuration, dependencies) = if kind == ApplicationKind::Cli {
+        (
+            include_str!("../templates/cli/main.rs.txt"),
+            include_str!("../templates/cli/README.md"),
+            include_str!("../templates/cli/application.yaml"),
+            "clap = { version = \"4\", features = [\"derive\"] }\nserde = { version = \"1\", features = [\"derive\"] }\n",
+        )
+    } else {
+        (
+            include_str!("../templates/worker/main.rs.txt"),
+            include_str!("../templates/worker/README.md"),
+            include_str!("../templates/worker/application.yaml"),
+            "serde = { version = \"1\", features = [\"derive\"] }\ntokio = { version = \"1\", features = [\"time\"] }\n",
+        )
+    };
+    let manifest = format!(
+        "[package]\nname = \"{package_name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\n{dependencies}{}\n\n{PROFILES}",
+        dependency(project, "scafra", &selected)?,
+    );
+    Ok(vec![
+        ("Cargo.toml", manifest),
+        ("src/main.rs", main.to_owned()),
+        ("application.yaml", configuration.to_owned()),
+        (".gitignore", "/target\n".to_owned()),
+        ("README.md", readme.replace("{{NAME}}", package_name)),
+    ])
 }
 
 fn add_web_files(files: &mut Vec<(&'static str, String)>) {
@@ -154,18 +520,21 @@ impl RepeatedHelloController {
     ]);
 }
 
-fn add_api_files(files: &mut Vec<(&'static str, String)>) {
+/// `Schema` puts the type in the description of the API.
+fn model(name: &str, fields: &str, has_openapi: bool) -> String {
+    let (imports, derives) = if has_openapi {
+        ("use scafra::prelude::*;\n", "Debug, Serialize, Schema")
+    } else {
+        ("", "Debug, Serialize")
+    };
+    format!("{imports}use serde::Serialize;\n\n#[derive({derives})]\npub struct {name} {{\n{fields}}}\n")
+}
+
+fn add_api_files(files: &mut Vec<(&'static str, String)>, has_openapi: bool) {
     files.extend([
         (
             "src/main/models/greeting.rs",
-            r#"use serde::Serialize;
-
-#[derive(Debug, Serialize)]
-pub struct Greeting {
-    pub message: String,
-}
-"#
-            .to_owned(),
+            model("Greeting", "    pub message: String,\n", has_openapi),
         ),
         (
             "src/main/services/greeting_service.rs",
@@ -229,19 +598,15 @@ impl HealthController {
     ));
 }
 
-fn add_monolith_files(files: &mut Vec<(&'static str, String)>) {
+fn add_monolith_files(files: &mut Vec<(&'static str, String)>, has_openapi: bool) {
     files.extend([
         (
             "src/main/modules/catalog/catalog_model.rs",
-            r#"use serde::Serialize;
-
-#[derive(Debug, Serialize)]
-pub struct CatalogItem {
-    pub id: u32,
-    pub name: String,
-}
-"#
-            .to_owned(),
+            model(
+                "CatalogItem",
+                "    pub id: u32,\n    pub name: String,\n",
+                has_openapi,
+            ),
         ),
         (
             "src/main/modules/catalog/catalog_service.rs",
@@ -299,133 +664,52 @@ impl CatalogController {
 fn project_readme(kind: ApplicationKind) -> String {
     const TEMPLATE: &str = r#"# Scafra {{KIND}} application
 
-This project was generated as {{DESCRIPTION}}. It uses the Scafra
-facade, compile-time source discovery, and `#[scafra::main]` entry point.
-
-The canonical application kinds are `web`, `api`, `service`, and `monolith`.
-The CLI also accepts `microservice` as an alias for `service`.
-Starters explicitly select `web` with empty framework defaults. Add capabilities
-when generating with `--features security`, `--features jwt`,
-`--features jwks`, or a comma-delimited selection such as `actuator,scheduler`.
-Supported names are web, security, jwt, jwks, actuator, scheduler, bootui, standard.
-Security/JWT selections enable enforcement in application.yaml and deliberately
-require credentials before startup. For shared bearer security, set
-`SCAFRA_SECURITY_BEARER_TOKEN`; for local JWT, set
-`SCAFRA_SECURITY_JWT_SECRET`; for remote JWT/JWKS, set
-`SCAFRA_SECURITY_JWT_JWK_SET_URI` (or configure the issuer). Never commit secrets.
-The generated application refuses startup until its selected authentication
-configuration is complete. Features compose additively; inspect Cargo.toml
-before adding other dependencies that could enable more framework modules.
-Kind selection happens only while this project is generated; the application
-does not receive a runtime kind setting or select components from a registry.
+Made by `scafra new` as {{DESCRIPTION}}.
 
 ## Run it
 
 ```bash
-cargo check
-cargo run
+scafra dev           # starts again when a file changes
 ```
 
-In another terminal:
+`GET {{ROUTE}}` answers {{RESPONSE_FORMAT}}:
 
 ```bash
 curl http://127.0.0.1:8080{{ROUTE}}
 ```
 
-The representative route is `GET {{ROUTE}}`. The starter sample is ordinary
-Rust code that you can replace or extend in `src/`.
-
-For the example request above, the current sample response is:
-
-```{{RESPONSE_FORMAT}}
+```text
 {{RESPONSE}}
 ```
 
-The generated `src/resources/application.yaml` keeps Scafra's current defaults: it binds to
-`127.0.0.1:8080` and logs at `info`. Requests have a 30-second processing deadline
-and a 1 MiB body ceiling, including raw request streams. The managed server also
-uses a 10-second HTTP/1 header-read deadline, 60-second transport inactivity
-deadline, 1024 concurrent connections, and a 32 KiB header budget.
-`SCAFRA_SERVER_PORT=9000 cargo run` changes the bind port.
-`SCAFRA_SERVER__MAX_REQUEST_BODY_BYTES=10485760 cargo run` changes the body ceiling.
-Use `server.timeout: null` only when an intentionally unlimited handler deadline
-is required. Response streaming and non-cooperative blocking work are outside
-that deadline. Shutdown allows 30 seconds for HTTP draining; synchronous callbacks
-cannot be force-stopped safely. See the framework's
-[configuration reference](https://github.com/Scafra/Scafra/blob/main/docs/configuration-reference.md)
-for bounds, override precedence, route ceilings, and timeout scope.
+Without the command of Scafra, `cargo run` starts it as well.
 
-From the project directory, the standard runner reads `src/resources/`
-automatically. When starting the executable from another working directory,
-select the configuration explicitly:
+## Change it
+
+- Put code in `src/main/`. Its files are found when the application is built, so
+  they need no `mod` line.
+- `scafra generate --help` writes routes, services, jobs and tests.
+- `scafra catalog` lists what `scafra add` can add, such as a database, logins,
+  mail and API documentation.
+- `scafra test` runs the tests, and `scafra doctor` finds what is wrong.
+
+## Settings
+
+They are in `src/resources/application.yaml`. The environment wins over the file:
+
+```bash
+SCAFRA_SERVER_PORT=9000 cargo run
+```
+
+In production, start the program with its own folder of settings, and never put
+secrets in files that are committed:
 
 ```bash
 SCAFRA_CONFIG_DIR=/etc/my-app/config SCAFRA_PROFILE=production ./my-app
 ```
 
-`SCAFRA_CONFIG_DIR` names an exact, required directory. Relative explicit paths
-are resolved against the process working directory; absolute paths work from
-any working directory. `SCAFRA_CONFIG_FILE` can select one required YAML, YML,
-or properties file instead. Missing explicit paths stop startup. If an
-explicit directory exists but contains no conventional configuration file,
-Scafra uses typed defaults and the environment overrides.
-
-The `scafra dev` watcher accepts `--config-dir DIR` or `--config-file FILE`.
-These paths are resolved from the directory where the CLI was invoked, passed
-to the application process, and watched for changes.
-It polls every 500 milliseconds. Use `scafra dev --poll-interval-ms 750` or
-`SCAFRA_DEV_POLL_INTERVAL_MS=750 scafra dev` to change this tool setting
-(100 through 60000 milliseconds); the flag takes precedence. The environment
-control also applies to embedded reload during ordinary debug `cargo run`.
-Polling belongs to the development supervisor and is not an application YAML key.
-
-## What was generated
-
-The project includes Cargo.toml and src/main.rs,
-src/resources/application.yaml, tests/, and the standard controllers,
-services, repositories, beans, config, models, and errors directories under
-src/main/. The monolith sample also includes a bounded
-src/main/modules/catalog/ module. The `#[scafra::main]` macro discovers source
-modules at compile time; it does not scan the filesystem at runtime.
-
-Cargo.toml declares an empty workspace so this project can be generated inside
-another Cargo workspace without being treated as an unlisted member. It remains
-an independently checkable project that can be moved elsewhere.
-
-Cargo and Rust type-check the generated manifest and source files. The current
-runner loads the configuration, registers the generated route, applies Scafra's
-tracing/body-limit defaults, and follows the existing graceful-shutdown path.
-Unknown kinds are rejected before generation and an existing destination is
-never overwritten; ordinary Cargo, macro, configuration, and startup errors
-remain visible when generated code is changed or run.
-
-## Test and customize
-
-Use `cargo check` and `cargo test` for the generated project. Run it and call
-the representative route above for a local HTTP smoke test; JSON starters
-should return `application/json`. The repository's complete starter smoke
-also checks graceful shutdown, but requires an environment that permits
-loopback listeners. To take control, edit or replace the generated Rust files,
-use `ConfigLoader`, compose `build_router()` with the
-`scafra::web::axum`/Tower re-exports, or replace `#[scafra::main]` with an
-application-owned Axum/Tokio server boundary. A custom entry point must
-declare the application modules manually so static route registrations remain
-linked. An application that explicitly uses `scafra_build::discover` can instead
-include its generated module bridge. Tokio is not a stable public Scafra
-re-export, so an application-owned Tokio entry point should declare `tokio`
-directly. Axum can use the `scafra::web::axum` re-export or a direct `axum`
-dependency. Replacing `#[scafra::main]` transfers configuration, startup, and
-graceful-shutdown ownership to the application; `build_router()` only builds
-the router and does not perform that orchestration.
-
-Starter generation and typed startup composition are **Current**. The standard
-`#[scafra::main]` path composes graph values and injects controller fields
-before route registration. Scafra's
-standard health, liveness, readiness, and info endpoints can be enabled from
-the application configuration, including Spring Boot-compatible `/actuator`
-aliases. Runtime filesystem scanning, reflection-based discovery, a global
-mutable container, and string-key dependency lookup are not used as the
-primary architecture.
+The [configuration reference](https://github.com/Scafra/Scafra/blob/main/docs/configuration-reference.md)
+has every key.
 "#;
     TEMPLATE
         .replace("{{KIND}}", kind.as_str())

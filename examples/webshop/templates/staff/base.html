@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Nordhus staff</title>
+<link rel="icon" href="{{ scafra::asset("icon.svg") }}">
+<link rel="stylesheet" href="{{ scafra::asset("shop.css") }}">
+</head>
+<body class="staff">
+<header class="top">
+<a class="brand" href="/">Nordhus</a>
+{% block nav %}
+<nav aria-label="Staff"><a href="/staff">Orders</a><a href="/staff/products">Products</a></nav>
+<form method="post" action="/staff/logout"><button class="link">Sign out</button></form>
+{% endblock %}
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

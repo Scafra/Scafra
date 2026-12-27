@@ -1,0 +1,14 @@
+actuator:
+  endpoints: [health, live, ready]
+redis:
+  rate_limits: true
+  idempotency: true
+  sessions: true
+  channels: true
+security:
+  enabled: true
+  session:
+    enabled: true
+proxy:
+  url: http://127.0.0.1:39181/old
+  user_secret: only-for-tests-only-for-tests-1234

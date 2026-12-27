@@ -1,0 +1,8 @@
+# Only for your own computer. In production, set SCAFRA_CLIENTS__CATALOG__URL
+# and SCAFRA_CLIENTS__CATALOG__BEARER.
+security:
+  bearer_token: only-for-development
+clients:
+  catalog:
+    url: http://127.0.0.1:8081
+    bearer: only-for-development

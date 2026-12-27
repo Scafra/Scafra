@@ -1,0 +1,31 @@
+//! An application that uses the library, and tests it as its users will.
+
+use scafra::prelude::*;
+
+use __LIBRARY__::Counters;
+
+#[get("/visits/{page}")]
+async fn visit(#[inject] counters: Counters, Path(page): Path<String>) -> Result<String> {
+    Ok(counters.add(&page).await?.to_string())
+}
+
+#[scafra::main]
+async fn main() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[scafra::test]
+    async fn visits_are_counted(app: TestApp) {
+        assert_eq!(app.get("/visits/home").await.text(), "1");
+        assert_eq!(app.get("/visits/home").await.text(), "2");
+        assert_eq!(app.get("/visits/news").await.text(), "1");
+    }
+
+    #[scafra::test]
+    async fn every_test_begins_with_nothing(app: TestApp) {
+        assert_eq!(app.get("/visits/home").await.text(), "1");
+        app.get("/ready").await.assert_status(200);
+    }
+}

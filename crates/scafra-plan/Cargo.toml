@@ -1,0 +1,21 @@
+[package]
+name = "scafra-plan"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Types that Scafra applications and the macros share"
+
+[features]
+# When a job runs.
+schedule = ["dep:chrono", "dep:chrono-tz", "dep:croner", "dep:thiserror"]
+
+[dependencies]
+chrono = { workspace = true, features = ["std"], optional = true }
+chrono-tz = { version = "0.10", optional = true }
+croner = { version = "5", optional = true }
+thiserror = { workspace = true, optional = true }
+
+[package.metadata.docs.rs]
+all-features = true

@@ -1,0 +1,16 @@
+[package]
+name = "catalog"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Knows the products, and how many there are"
+
+[dependencies]
+scafra = { path = "../../../crates/scafra", features = ["actuator", "openapi", "security", "sqlite", "web"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+scafra = { path = "../../../crates/scafra", features = ["test"] }
+
+[build-dependencies]
+scafra-build = { path = "../../../crates/scafra-build" }

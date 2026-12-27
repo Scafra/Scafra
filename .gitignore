@@ -1,5 +1,11 @@
 target/
 Cargo.lock
+# Each of these is built with `--locked`.
+!/Cargo.lock
+!/examples/**/Cargo.lock
+!/tests/*/Cargo.lock
+!/benchmarks/*/Cargo.lock
+!/fuzz/Cargo.lock
 *.swp
 .env
 .agent/runs/

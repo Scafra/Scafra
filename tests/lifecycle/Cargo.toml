@@ -1,0 +1,11 @@
+[package]
+name = "lifecycle"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+description = "An application that the tests start, load and stop as a real process"
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["web", "actuator", "jwks"] }
+serde.workspace = true
+tokio.workspace = true

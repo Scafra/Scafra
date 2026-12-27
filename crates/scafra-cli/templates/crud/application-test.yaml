@@ -1,0 +1,3 @@
+# Used by `#[scafra::test]`.
+security:
+  bearer_token: test-token

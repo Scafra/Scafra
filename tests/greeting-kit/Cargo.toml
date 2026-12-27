@@ -1,0 +1,9 @@
+[package]
+name = "greeting-kit"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+description = "A library that offers Scafra components, used by the tests"
+
+[dependencies]
+scafra = { path = "../../crates/scafra" }

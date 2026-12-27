@@ -1,0 +1,6 @@
+--x
+content-disposition: form-data; name="photo"; filename="a cat.png"
+content-type: image/png
+
+PNG
+--x--

@@ -1,0 +1,17 @@
+[package]
+name = "scafra-graphql"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "GraphQL for Scafra applications, with components in the resolvers"
+
+[dependencies]
+async-graphql.workspace = true
+scafra = { workspace = true, features = ["openapi", "security"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "sync"] }
+tracing.workspace = true

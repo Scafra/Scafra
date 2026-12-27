@@ -153,13 +153,15 @@ fn explicit_public_override_remains_supported() {
 async fn route_local_guard_cannot_be_removed_by_omitting_finalization_or_security() {
     let router = Router::new().route(
         "/protected",
-        get(|| async { "must not execute" }).layer(axum::middleware::from_fn(|request, next| {
-            scafra_web::__private::authorize_route(
-                request,
-                next,
-                metadata("/protected", AuthorizationPolicy::protected()),
-            )
-        })),
+        get(|| async { "must not execute" }).layer(axum::middleware::from_fn(
+            |request, next: axum::middleware::Next| {
+                scafra_web::__private::authorize_route(
+                    request,
+                    |request| next.run(request),
+                    metadata("/protected", AuthorizationPolicy::protected()),
+                )
+            },
+        )),
     );
     let response = router
         .oneshot(

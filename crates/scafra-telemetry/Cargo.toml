@@ -1,0 +1,32 @@
+[package]
+name = "scafra-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Sends the logs, metrics and traces of a Scafra application with OpenTelemetry"
+
+[dependencies]
+async-trait.workspace = true
+bytes = "1"
+http = "1"
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "logs"] }
+opentelemetry-appender-tracing = { version = "0.33", default-features = false }
+opentelemetry-http = { version = "0.33", default-features = false }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "trace", "logs", "internal-logs"] }
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "logs", "internal-logs"] }
+prost = "0.14"
+reqwest.workspace = true
+scafra-foundation = { workspace = true, features = ["clock"] }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-opentelemetry = { version = "0.34", default-features = false }
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "metrics", "trace", "logs"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

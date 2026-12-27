@@ -1,0 +1,6 @@
+error: expected `#[id]`, or `#[id(assigned)]` when the application chooses the id
+         help: `scafra explain SCF0301` tells more
+ --> tests/mistakes/entity_with_a_wrong_option.rs:5:10
+  |
+5 |     #[id(automatic)]
+  |          ^^^^^^^^^

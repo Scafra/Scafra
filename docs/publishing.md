@@ -7,18 +7,38 @@ Actions.
 
 ## One-time setup
 
-1. Create a crates.io API token with permission to publish the Scafra packages.
-2. In the GitHub repository settings, add it as the Actions secret
-   `CRATES_IO_TOKEN`.
+1. Publish the first version of a new crate by hand, because crates.io only
+   trusts a workflow for crates that exist.
+2. At crates.io, open **Settings → Trusted Publishing** of each crate and add
+   this repository, the workflow `publish.yml` and the environment `crates-io`.
+3. In the GitHub repository, make the environment `crates-io` and choose who has
+   to approve a release.
 
-The first successful release claims the package names on crates.io. The names
-were checked during setup, but crates.io package names can be claimed by
-someone else before the first release; the publish job will fail clearly if
-that happens.
+There is no key to keep or to lose: each run asks crates.io for one that ends
+after a few minutes. The names were free when this was written, but someone else
+can still take one before the first release.
+
+## Check a release
+
+Each package has a proof of the commit and the workflow that made it, and a list
+of its parts in the format CycloneDX. Anyone can check them:
+
+```bash
+curl -LO https://static.crates.io/crates/scafra/scafra-2.0.0.crate
+gh attestation verify scafra-2.0.0.crate --repo Scafra/Scafra
+gh attestation verify scafra-2.0.0.crate --repo Scafra/Scafra \
+    --predicate-type https://cyclonedx.org/bom
+```
+
+`python3 scripts/sbom.py` makes the same list on your own computer, and with
+`--manifest-path` one for an application.
+
+A stable release also builds the command `scafra` for Linux, macOS and Windows, and
+adds the files with their sums to the release. `scripts/install.sh` and
+`scripts/install.ps1` fetch them.
 
 Both publishing paths run formatting, workspace, Clippy, and test gates, then
-check package manifests and file lists before using the same crates.io token
-to publish in dependency order. Each publish verifies the crate after its
+check package manifests and file lists before they publish in dependency order. Each publish verifies the crate after its
 dependencies are available. After each upload the workflow waits for crates.io's
 index to expose that exact version before moving on to dependents. The stable
 path verifies its tag against

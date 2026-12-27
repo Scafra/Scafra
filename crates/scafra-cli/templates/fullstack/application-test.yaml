@@ -1,0 +1,8 @@
+# Used by `#[scafra::test]`.
+app:
+  url: http://127.0.0.1:8080
+security:
+  # The least that is allowed, so that the tests are quick.
+  passwords:
+    memory_kib: 8192
+    iterations: 1

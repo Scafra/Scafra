@@ -1,0 +1,6 @@
+error: add the name of the table, for example `#[entity(table = "orders")]`
+         help: `scafra explain SCF0301` tells more
+ --> tests/mistakes/entity_without_a_table.rs:4:8
+  |
+4 | struct Product {
+  |        ^^^^^^^

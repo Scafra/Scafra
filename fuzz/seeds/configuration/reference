@@ -1,0 +1,4 @@
+server.port=${PORT:8080}
+spring.profiles=dev
+a.b[0].c=${a.b}
+

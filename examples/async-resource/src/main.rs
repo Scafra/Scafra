@@ -12,7 +12,7 @@ mod tests {
     };
     use tokio::sync::MutexGuard;
 
-    use super::{beans, __scafra_graph};
+    use super::{__scafra_graph, beans};
 
     static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -45,7 +45,12 @@ mod tests {
         beans::WORKER_STARTED.notified().await;
         assert_eq!(
             beans::events(),
-            vec!["database.initialize", "client.initialize", "worker.initialize", "worker.started"]
+            vec![
+                "database.initialize",
+                "client.initialize",
+                "worker.initialize",
+                "worker.started"
+            ]
         );
         drop(router);
 
@@ -144,7 +149,10 @@ mod tests {
         drop(router);
 
         resources
-            .shutdown(ShutdownReason::ApplicationRequest, ShutdownPolicy::default())
+            .shutdown(
+                ShutdownReason::ApplicationRequest,
+                ShutdownPolicy::default(),
+            )
             .await
             .expect("cooperative task should join");
         let events = beans::events();
@@ -205,7 +213,9 @@ mod tests {
             _ = tokio::task::yield_now() => {},
         }
         tokio::time::advance(policy.grace_period()).await;
-        let error = shutdown.await.expect_err("the task exceeded its grace period");
+        let error = shutdown
+            .await
+            .expect_err("the task exceeded its grace period");
         assert!(matches!(error, GraphError::ProviderFailure(_)));
         assert_eq!(error.cleanup_failures().len(), 1);
         assert!(beans::events().contains(&"worker.task_dropped"));

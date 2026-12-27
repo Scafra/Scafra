@@ -1,0 +1,12 @@
+scafra:
+  profiles:
+    active: dev # production: SCAFRA_PROFILE=production
+server:
+  port: 8081
+actuator:
+  endpoints: [health, live, ready]
+security:
+  # The other services send this token: SCAFRA_SECURITY_BEARER_TOKEN
+  enabled: true
+  # The description of the API is only there while you develop.
+  permit_all: [/health, /health/started, /live, /ready, /docs, /openapi.json]

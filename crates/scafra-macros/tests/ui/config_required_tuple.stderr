@@ -1,4 +1,5 @@
 error: config(required) requires a named field
+         help: `scafra explain SCF0220` tells more
  --> tests/ui/config_required_tuple.rs:4:22
   |
 4 | struct InvalidConfig(#[config(required)] String);

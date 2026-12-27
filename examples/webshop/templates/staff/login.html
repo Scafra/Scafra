@@ -1,0 +1,17 @@
+{% extends "staff/base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block nav %}{% endblock %}
+{% block main %}
+<h1>Sign in</h1>
+<form method="post" action="/staff/login" class="narrow">
+{{ form.error_text("") }}
+<input type="hidden" {{ form.field("next") }}>
+<label for="email">Mail address</label>
+<input id="email" type="email" autocomplete="username" required {{ form.field("email") }}>
+{{ form.error_text("email") }}
+<label for="password">Password</label>
+<input id="password" type="password" autocomplete="current-password" required {{ form.blank_field("password") }}>
+{{ form.error_text("password") }}
+<button>Sign in</button>
+</form>
+{% endblock %}

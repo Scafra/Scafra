@@ -1,0 +1,9 @@
+security:
+  enabled: true
+  permit_all: [/health, /live, /ready]
+actuator:
+  endpoints: [health, live, ready]
+mail:
+  from: library@example.com
+library:
+  loan_days: 14

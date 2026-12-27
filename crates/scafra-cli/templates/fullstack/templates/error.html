@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ text }}{% endblock %}
+{% block main %}
+<h1>{{ text }}</h1>
+{% if status == 401 %}
+<p><a class="button" href="/login">Sign in</a></p>
+{% else %}
+<p><a class="button" href="/">To the front page</a></p>
+{% endif %}
+{% endblock %}

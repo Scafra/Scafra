@@ -1,0 +1,16 @@
+data:
+  url: "sqlite::memory:"
+  migrate: true
+security:
+  enabled: true
+  audit:
+    database: true
+  session:
+    enabled: true
+    login_path: /login
+admin:
+  viewer_role: auditor
+flags:
+  rules:
+    new_checkout: { roles: [staff] }
+    most_items: { value: 7 }

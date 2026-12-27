@@ -493,3 +493,16 @@ fn incomplete_basic_intent_is_not_silently_ignored_when_bearer_is_usable() {
         );
     }
 }
+
+#[cfg(feature = "jwt")]
+#[test]
+fn a_local_secret_needs_no_other_feature_to_forget_tokens() {
+    let mut config = scafra_security::SecurityConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    config.jwt.enabled = true;
+    config.jwt.secret = Some("a-secret-that-is-long-enough-for-a-test".to_owned());
+    config.jwt.remember = 0;
+    assert_eq!(config.validate(), Ok(()));
+}

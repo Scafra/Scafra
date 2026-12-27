@@ -1,10 +1,9 @@
-# Configuration reference
+# Settings
 
-This reference describes implemented settings in the 0.1.0 workspace. It is
-the canonical key/default reference for CFG-01; it does not make the proposed
-1.0 API policy a shipped guarantee. The [source audit](architecture/configurability-audit.md)
-records consumers, exceptions and test coverage. Actual command outcomes are
-recorded separately in the [verification report](architecture/cfg-01-final-review.md).
+Every key that Scafra reads, with its default and its limits. Extensions add
+their own; `scafra config schema` writes a file that gives an editor the keys of
+your application, with explanations. See [where settings come
+from](configuration.md) for files, profiles and the environment.
 
 ## Sources, precedence and validation
 
@@ -25,7 +24,10 @@ conventional files inside a valid directory are optional.
 Use double underscores between path components and preserve underscores within
 a field: `server.max_request_body_bytes` becomes
 `SCAFRA_SERVER__MAX_REQUEST_BODY_BYTES`. The prefix is followed by **one**
-underscore. Legacy single-underscore names work only when the serialized schema
+underscore. Names that the application chooses, such as those of clients,
+databases and groups of consumers, work the same way: `SCAFRA_CLIENTS__STOCK__URL`
+sets `clients.stock.url`, and `STOCK_ROOM` is also the client `stock-room` of a
+file. Legacy single-underscore names work only when the serialized schema
 identifies exactly one path. Duplicate environment spellings resolving to one
 path, ambiguous names, invalid names and unknown fields fail. Secret fields
 omitted by serialization remain supported injection targets. Sequence values
@@ -95,6 +97,116 @@ shutdown SLA. `AsyncResourceSet` callbacks receive an advisory policy: the
 framework awaits reverse cleanup, and the resource implementation must enforce
 any deadline it promises. Setting `force_after_grace: true` does not force-stop
 arbitrary resource callbacks.
+
+### Added in 2.0
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `server.error_format` | `problem` | `legacy` sends errors as 0.1 did |
+| `server.security_headers` | `true` | Adds conservative browser protection headers |
+| `server.compression` | `true` | Compresses responses when the client accepts it |
+| `server.cors.allowed_origins` | empty | Exact origins, or a single `*`. No other site may call by default |
+| `server.cors.allowed_methods` | GET, HEAD, POST, PUT, PATCH, DELETE | |
+| `server.cors.allowed_headers` | authorization, content-type, x-request-id | |
+| `server.cors.exposed_headers` | location, x-request-id | Headers that scripts may read |
+| `server.cors.allow_credentials` | `false` | Cannot be combined with `*` |
+| `server.cors.max_age_seconds` | `600` | |
+| `shutdown.readiness_delay_seconds` | `0` | Time from `/ready` turning `DOWN` until the listener closes. Part of the grace period |
+| `logging.format` | text | `json` writes one object per line |
+| `server.versioning.by` | `path` | `path`, `header`, `query` or `media_type` |
+| `server.versioning.name` | depends on `by` | The name of the header or the parameter |
+| `server.versioning.default` | none | The version of a request that names none |
+| `server.versioning.deprecated` | `[]` | Entries with `version`, `since`, `sunset` and `link` |
+| `redis.url` | none | With `scafra-redis`. `redis://` or `rediss://`. Without it, a debug build starts a server in a container. Secret |
+| `redis.connections`, `redis.timeout_ms` | `4`, `5000` | |
+| `openapi.enabled` | debug builds only | `true` or `false` decides for every build |
+| `openapi.path`, `openapi.docs_path` | `/openapi.json`, `/docs` | |
+| `openapi.spec` | `3.1` | The version of the format. `3.2` also describes the events of `LiveEvents<T>` |
+| `openapi.title`, `openapi.version` | from `Cargo.toml` | |
+| `data.url` | none | `postgres://`, `mysql://` or `sqlite://`. Without it, a debug build starts a server in a container. Secret |
+| `data.dev_service` | `true` | `false` stops that |
+| `data.databases.<name>.url` | none | A further database, opened with `Databases::open`. The limits of `data` can be set for each |
+| `data.max_connections`, `data.min_connections` | `10`, `0` | |
+| `data.acquire_timeout_seconds` | `5` | How long a call waits for a connection |
+| `data.idle_timeout_seconds`, `data.max_lifetime_seconds` | `600`, `1800` | |
+| `data.migrate` | debug builds only | `false` stops startup while migrations are pending |
+| `server.rate_limit` | none | How often one address can call the application, such as `300/1m` |
+| `server.trusted_proxies` | `[]` | Addresses and networks that are believed when they name the client in `X-Forwarded-For` |
+| `server.tls.certificate`, `server.tls.key` | none | Files in the PEM format. Needs the feature `tls` |
+| `server.tls.client_ca` | none | Clients must show a certificate that one of these has signed |
+| `server.tls.client_certificates` | `required` | `optional` lets clients without a certificate connect too |
+| `server.tls.http3`, `server.tls.http3_public_port` | `false`, none | An experiment. Needs the feature `http3` |
+| `server.tls.reload_seconds` | `60` | How often the files are looked at |
+| `security.session.enabled` | `false` | Logins in a cookie, with `scafra-session` |
+| `security.session.cookie` | `session` | Its name. `__Host-` is put before it |
+| `security.session.idle_timeout_seconds`, `lifetime_seconds` | `1800`, `43200` | After no use, and at most |
+| `security.session.persistent` | `false` | Keeps the cookie when the browser is closed |
+| `security.session.secure`, `same_site` | `true`, `lax` | `secure: false` is not allowed in production |
+| `security.session.login_path` | none | Where a person who opens a protected page is sent |
+| `security.session.trusted_origins` | `[]` | Other sites whose pages may send requests with the cookie |
+| `security.passwords.memory_kib`, `iterations`, `parallelism` | `19456`, `2`, `1` | Argon2id |
+| `security.passwords.min_length` | `10` | |
+| `security.certificates` | `[]` | Services by a `name` in their certificate, with `roles`, `scopes` and `tenant`. Needs `server.tls.client_ca` |
+| `security.jwt.remember` | `1000` | How many tokens are remembered after the check of their signature, each until it expires. `0` checks it every time |
+| `configuration.reload_seconds` | `0` | How often the files are read again for `LiveSettings` and `logging.level`. `0` is never |
+| `security.audit.database` | `false` | Also keeps the audit log in the table `scafra_audit` |
+| `actuator.port`, `actuator.host` | none | The endpoints on a port of their own |
+| `actuator.role` | `admin` | Who can read reports on the port of the application |
+| `jobs.enabled`, `jobs.timezone` | `true`, `UTC` | |
+| `jobs.tasks.<name>.*` | none | `enabled`, `cron`, `timezone`, `every` and `delay` replace those in the code |
+| `devui.enabled` | `true` | Debug builds with the feature `devui` |
+| `telemetry.enabled`, `telemetry.endpoint` | `true`, none | The collector, with OTLP over HTTP |
+| `telemetry.headers`, `telemetry.attributes` | empty | Headers are secret |
+| `telemetry.service_name` | from `Cargo.toml` | |
+| `telemetry.traces`, `metrics`, `logs` | `true` | |
+| `telemetry.sample_ratio` | `1.0` | The part of the traces that is kept |
+| `telemetry.metrics_interval_seconds` | `60` | |
+| `redis.sessions`, `redis.rate_limits` | `false` | Shares them between instances |
+| `mail.url`, `mail.from`, `mail.timeout_seconds` | none, none, `15` | With `scafra-mail`. The address is secret |
+| `oidc.issuer`, `oidc.client_id`, `oidc.client_secret` | none | With `scafra-security-oidc` |
+| `oidc.address` | none | The address of the application for browsers. Production needs it |
+| `oidc.scopes` | `[profile, email]` | Besides `openid` |
+| `oidc.name_claim`, `oidc.roles_claim` | `sub`, `roles` | `realm_access.roles` is a claim inside another |
+| `oidc.after_login`, `oidc.after_logout` | `/` | |
+| `oidc.timeout_ms` | `10000` | |
+| `ldap.kind` | `standard` | Or `active_directory`. With `scafra-security-ldap` |
+| `ldap.urls`, `ldap.start_tls`, `ldap.ca_file` | none, `false`, none | The servers. A connection without encryption is refused, except to this computer |
+| `ldap.bind_dn`, `ldap.bind_password` | none | Who the application signs in as to find people. The password is secret |
+| `ldap.base`, `ldap.group_base` | none | Where people and groups are |
+| `ldap.user_filter`, `group_filter`, `name_attribute` | depend on `kind` | |
+| `ldap.roles.<role>` | none | The groups that give the role |
+| `ldap.attributes` | `[]` | More attributes for your own `LdapUsers` |
+| `ldap.page`, `ldap.after_login`, `ldap.timeout_ms` | `true`, `/`, `5000` | |
+| `saml.address` | none | The address of the application for browsers. Production needs it. With `scafra-security-saml` |
+| `saml.metadata` | none | A file or an `https://` address of the provider |
+| `saml.issuer`, `saml.login_url`, `saml.certificates` | none | The provider, when it has no metadata |
+| `saml.entity_id` | `{address}/login/saml/metadata` | What this application is called at the provider |
+| `saml.name_attribute`, `saml.roles_attribute` | `NameID`, `Role` | |
+| `saml.roles.<role>` | none | The values that give the role. Without any, the values are the roles |
+| `saml.after_login`, `saml.timeout_ms` | `/`, `10000` | |
+| `admin.role`, `admin.viewer_role` | `admin`, none | Who may change everything, and who may see it. With `scafra-admin` |
+| `admin.title`, `admin.reports`, `admin.logout_path` | name of the application, all, none | |
+| `flags.rules.<flag>` | none | `value`, `users`, `roles`, `tenants`, `percent`, `split`, `from`, `until`. With `scafra-flags` |
+| `flags.refresh_ms` | `5000` | How often an instance reads rules that others changed |
+| `scafra.import` | `[]` | Other places with settings: a file, `folder:`, `vault:`, `aws-secret:`, `aws-parameters:` |
+| `data.replica_url` | none | A copy of the database for `#[transactional(read_only)]`. Secret |
+| `data.tenants.mode` | `row` | `row`, `schema` or `database` |
+| `data.tenants.from` | none | `user`, `subdomain` with `domain`, or `header` with `header` |
+| `data.tenants.url`, `max_connections` | none | With `mode: database`. `{tenant}` is the name of the customer. Secret |
+| `jobs.queue.enabled`, `concurrency` | `true`, `10` | `enabled: false` leaves the work to other instances |
+| `jobs.queue.retries`, `retry_delay_ms`, `poll_ms` | `4`, `5000`, `1000` | |
+| `security.api_keys.max_days` | `365` | The longest life of a key. `security.api_keys.enabled: true` accepts them |
+| `redis.idempotency`, `redis.channels` | `false` | Shares them between instances |
+| `graphql.depth`, `graphql.complexity` | `15`, `500` | How deep a query may go, and how many fields it may have |
+| `graphql.introspection` | not in production | Whether clients can read the schema |
+| `languages.cookie` | none | A cookie with the language that a user has chosen. With `scafra-languages` |
+| `mcp.instructions` | none | Tells AI agents how to use the tools together |
+| `mcp.enabled` | `true` | `false` keeps the tools for `scafra-ai` only |
+| `mcp.address`, `mcp.authorization_server` | none | Where agents find the application, and where a user signs in |
+
+The libraries have their settings in the table at the top of their documentation:
+`clients` and `outbound` in `scafra-client`, `cache`, `messaging`, `kafka`, `nats`,
+`amqp`, `ai`, `storage`, `grpc`, `channels`, `passkeys` in `scafra-keys`, and `proxy`.
 
 ### Streaming bodies and route overrides
 

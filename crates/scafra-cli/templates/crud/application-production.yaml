@@ -1,0 +1,9 @@
+# Startup stops until these are set in the environment:
+#   SCAFRA_DATA_URL
+#   SCAFRA_SECURITY_BEARER_TOKEN, or security.jwt with your identity provider
+server:
+  host: 0.0.0.0
+logging:
+  format: json
+shutdown:
+  readiness_delay_seconds: 5

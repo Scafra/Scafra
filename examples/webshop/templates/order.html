@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Order {{ order.number() }} · Nordhus{% endblock %}
+{% block main %}
+<h1>Order {{ order.number() }}</h1>
+<p><span class="status {{ order.status.title()|lower }}">{{ order.status.title() }}</span> <span class="quiet">{{ order.date() }}</span></p>
+{% if order.is_pending() %}
+<form method="post" action="{{ order.path() }}/pay"><button>Pay {{ order.total() }}</button></form>
+{% endif %}
+{% include "order_lines.html" %}
+{% endblock %}

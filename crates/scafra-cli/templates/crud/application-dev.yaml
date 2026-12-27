@@ -1,0 +1,4 @@
+# Only for your own computer.
+security:
+  bearer_token: dev-token
+  permit_all: [/health, /health/started, /live, /ready, /docs, /openapi.json]

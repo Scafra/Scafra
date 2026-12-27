@@ -846,7 +846,7 @@
         }
       ],
       "consumer_lock_sha256": "65529a781c2f80385cdb2566da6f9f1eb85f3dd080b70c7e72a54e2dc7ffbd0c",
-      "consumer_manifest": "[package]\nname = \"generated_api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\nscafra = { path = \"../../../../home/steffenp/workspace/ember-rs/ember/crates/scafra\" }\nserde = { version = \"1\", features = [\"derive\"] }\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n",
+      "consumer_manifest": "[package]\nname = \"generated_api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\nscafra = { path = \"../../../../home/user/workspace/ember-rs/ember/crates/scafra\" }\nserde = { version = \"1\", features = [\"derive\"] }\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n",
       "consumer_normal_closure_excluding_root": 137,
       "release_binary_bytes_unstripped": 6881760,
       "runtime": [
@@ -1146,7 +1146,7 @@
         }
       ],
       "consumer_lock_sha256": "c2c2d18e98a0b3a15093be4cf28d76246d5755b252c1f9391195463f5840fecb",
-      "consumer_manifest": "[package]\nname = \"generated_api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\nscafra = { path = \"../../../../home/steffenp/workspace/ember-rs/ember/crates/scafra\", default-features = false, features = [\"web\"] }\nserde = { version = \"1\", features = [\"derive\"] }\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n",
+      "consumer_manifest": "[package]\nname = \"generated_api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\nscafra = { path = \"../../../../home/user/workspace/ember-rs/ember/crates/scafra\", default-features = false, features = [\"web\"] }\nserde = { version = \"1\", features = [\"derive\"] }\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n",
       "consumer_normal_closure_excluding_root": 79,
       "release_binary_bytes_unstripped": 3177552,
       "selected_capabilities": "web",
@@ -1801,7 +1801,7 @@
         }
       ],
       "consumer_lock_sha256": "59551689e43cadcbae7809fc9979f6dbb56f6bfe2f25855c323ea93a02c56045",
-      "consumer_manifest": "[package]\nname = \"generated_api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\nscafra = { path = \"../../../../home/steffenp/workspace/ember-rs/ember/crates/scafra\", default-features = false, features = [\"standard\", \"web\"] }\nserde = { version = \"1\", features = [\"derive\"] }\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n",
+      "consumer_manifest": "[package]\nname = \"generated_api\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n\n[dependencies]\nscafra = { path = \"../../../../home/user/workspace/ember-rs/ember/crates/scafra\", default-features = false, features = [\"standard\", \"web\"] }\nserde = { version = \"1\", features = [\"derive\"] }\n\n[profile.release]\nlto = \"thin\"\ncodegen-units = 1\n",
       "consumer_normal_closure_excluding_root": 137,
       "release_binary_bytes_unstripped": 6913224,
       "selected_capabilities": "standard",

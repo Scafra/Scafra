@@ -1,0 +1,45 @@
+[package]
+name = "toolbox"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "One application with the optional integrations"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["sqlite", "openapi", "actuator", "accounts", "jobs"] }
+scafra-channels = { path = "../../crates/scafra-channels" }
+scafra-client = { path = "../../crates/scafra-client" }
+scafra-data-seaorm = { path = "../../crates/scafra-data-seaorm", features = ["sqlite"] }
+scafra-graphql = { path = "../../crates/scafra-graphql" }
+scafra-grpc = { path = "../../crates/scafra-grpc" }
+scafra-keys = { path = "../../crates/scafra-keys", features = ["passkeys"] }
+scafra-languages = { path = "../../crates/scafra-languages" }
+scafra-mail = { path = "../../crates/scafra-mail" }
+scafra-mcp = { path = "../../crates/scafra-mcp" }
+scafra-notifications = { path = "../../crates/scafra-notifications", features = ["live"] }
+scafra-session = { path = "../../crates/scafra-session", features = ["database"] }
+scafra-views = { path = "../../crates/scafra-views" }
+scafra-storage = { path = "../../crates/scafra-storage", features = ["azure", "gcs", "s3"] }
+tokio = { version = "1", features = ["time"] }
+async-graphql = { version = "7.2.1", default-features = false }
+prost = "0.14"
+sea-orm = "2"
+tokio-stream = "0.1"
+tonic = "0.14"
+tonic-prost = "0.14"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+scafra-grpc-build = { path = "../../crates/scafra-grpc-build" }
+
+[dev-dependencies]
+futures-util = "0.3"
+tower = "0.5"
+scafra = { path = "../../crates/scafra", features = ["test"] }
+# A passkey without a device.
+webauthn-authenticator-rs = { version = "0.6.3", default-features = false, features = ["softpasskey"] }
+tonic-health = "0.14"

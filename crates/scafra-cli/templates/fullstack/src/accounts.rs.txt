@@ -1,0 +1,405 @@
+//! Users, their passwords and the second factor.
+//!
+//! Links and codes are secrets, so the database only has their fingerprints.
+
+use scafra::{
+    prelude::*,
+    security::{tokens, totp},
+};
+
+const ONE_HOUR: i64 = 60 * 60;
+const ONE_DAY: i64 = 24 * ONE_HOUR;
+/// How long wrong codes are counted together, in seconds.
+const CODE_WINDOW: i64 = 15 * 60;
+
+#[derive(Clone, Entity)]
+#[entity(table = "users")]
+pub struct User {
+    #[id]
+    pub id: i64,
+    pub email: String,
+    pub name: String,
+    pub password: String,
+    pub totp_secret: Option<String>,
+    /// The last code that was used. A code works once.
+    pub totp_step: i64,
+}
+
+impl User {
+    pub fn has_second_factor(&self) -> bool {
+        self.totp_secret.is_some()
+    }
+}
+
+#[repository]
+pub trait Users: Crud<User, i64> {
+    #[query("select * from users where email = :email")]
+    async fn by_email(&self, email: &str) -> Result<Option<User>, DataError>;
+
+    #[query("update users set password = :password where id = :id")]
+    async fn set_password(&self, id: i64, password: &str) -> Result<u64, DataError>;
+
+    #[query("update users set totp_secret = :secret, totp_step = :step where id = :id")]
+    async fn set_second_factor(
+        &self,
+        id: i64,
+        secret: Option<&str>,
+        step: i64,
+    ) -> Result<u64, DataError>;
+
+    /// Changes nothing when this code, or a later one, was used before.
+    #[query("update users set totp_step = :step where id = :id and totp_step < :step")]
+    async fn use_step(&self, id: i64, step: i64) -> Result<u64, DataError>;
+
+    /// Counts a try before the code is looked at. Changes nothing after the
+    /// fifth try in the same window.
+    #[query(
+        "update users set
+             code_tries = case when code_window = :window then code_tries + 1 else 1 end,
+             code_window = :window
+         where id = :id and (code_window <> :window or code_tries < 5)"
+    )]
+    async fn count_try(&self, id: i64, window: i64) -> Result<u64, DataError>;
+
+    #[query("update users set code_tries = 0 where id = :id")]
+    async fn forget_tries(&self, id: i64) -> Result<u64, DataError>;
+}
+
+#[derive(Entity)]
+#[entity(table = "registrations")]
+pub struct Registration {
+    #[id(assigned)]
+    pub link: String,
+    pub email: String,
+    pub name: String,
+    pub password: String,
+    pub expires_at: i64,
+}
+
+#[repository]
+pub trait Registrations: Crud<Registration, String> {
+    #[query("delete from registrations where email = :email")]
+    async fn forget(&self, email: &str) -> Result<u64, DataError>;
+
+    #[query("delete from registrations where expires_at < :now")]
+    async fn tidy(&self, now: i64) -> Result<u64, DataError>;
+}
+
+#[derive(Entity)]
+#[entity(table = "password_links")]
+pub struct PasswordLink {
+    #[id(assigned)]
+    pub link: String,
+    pub user_id: i64,
+    pub expires_at: i64,
+}
+
+#[repository]
+pub trait PasswordLinks: Crud<PasswordLink, String> {
+    #[query("delete from password_links where user_id = :user_id")]
+    async fn forget(&self, user_id: i64) -> Result<u64, DataError>;
+
+    #[query("delete from password_links where expires_at < :now")]
+    async fn tidy(&self, now: i64) -> Result<u64, DataError>;
+}
+
+#[derive(Entity)]
+#[entity(table = "recovery_codes")]
+pub struct RecoveryCode {
+    #[id(assigned)]
+    pub code: String,
+    pub user_id: i64,
+}
+
+#[repository]
+pub trait RecoveryCodes: Crud<RecoveryCode, String> {
+    #[query("delete from recovery_codes where code = :code and user_id = :user_id")]
+    async fn use_code(&self, code: &str, user_id: i64) -> Result<u64, DataError>;
+
+    #[query("delete from recovery_codes where user_id = :user_id")]
+    async fn forget(&self, user_id: i64) -> Result<u64, DataError>;
+}
+
+/// What happened. `letters.rs` writes to the person.
+#[derive(Clone)]
+pub struct RegistrationStarted {
+    pub email: String,
+    pub name: String,
+    pub secret: String,
+}
+
+#[derive(Clone)]
+pub struct RegisteredTwice {
+    pub email: String,
+    pub name: String,
+}
+
+#[derive(Clone)]
+pub struct PasswordForgotten {
+    pub email: String,
+    pub name: String,
+    pub secret: String,
+}
+
+#[derive(Clone)]
+pub struct AccountChanged {
+    pub email: String,
+    pub name: String,
+    pub what: &'static str,
+}
+
+#[service]
+pub struct Accounts {
+    users: Arc<dyn Users>,
+    registrations: Arc<dyn Registrations>,
+    password_links: Arc<dyn PasswordLinks>,
+    recovery_codes: Arc<dyn RecoveryCodes>,
+    passwords: Passwords,
+    events: Events,
+    clock: Clock,
+}
+
+impl Accounts {
+    fn now(&self) -> i64 {
+        self.clock.unix_millis() / 1000
+    }
+
+    /// Why a new password cannot be used.
+    pub fn problem_with(&self, password: &str) -> Option<String> {
+        let problem = self.passwords.problem(password)?;
+        Some(problem.to_string())
+    }
+
+    /// Begins a registration. The answer is the same when the address has an
+    /// account already, so that nobody can find out who the users are.
+    #[transactional]
+    pub async fn register(&self, email: &str, name: &str, password: &str) -> Result<()> {
+        let email = tidy(email);
+        let password = self.passwords.hash(password).await?;
+        if let Some(user) = self.users.by_email(&email).await? {
+            let (email, name) = (user.email, user.name);
+            self.events.publish(RegisteredTwice { email, name }).await?;
+            return Ok(());
+        }
+        let secret = tokens::generate()?;
+        let registration = Registration {
+            link: tokens::fingerprint(&secret),
+            email: email.clone(),
+            name: name.trim().to_owned(),
+            password,
+            expires_at: self.now() + ONE_DAY,
+        };
+        let name = self.registrations.insert(registration).await?.name;
+        let started = RegistrationStarted {
+            email,
+            name,
+            secret,
+        };
+        self.events.publish(started).await?;
+        Ok(())
+    }
+
+    /// Makes the user when the password is the one from the registration.
+    ///
+    /// The person needs both the mail and the password. Otherwise somebody
+    /// could register the address of another person, wait for them to follow
+    /// the link, and sign in.
+    #[transactional]
+    pub async fn confirm(&self, secret: &str, password: &str) -> Result<Option<User>> {
+        let link = tokens::fingerprint(secret);
+        let Some(registration) = self.registrations.find(&link).await? else {
+            return Ok(None);
+        };
+        let hash = registration.password;
+        if registration.expires_at < self.now()
+            || !self
+                .passwords
+                .check(password, Some(&hash))
+                .await?
+                .is_right()
+        {
+            return Ok(None);
+        }
+        let user = User {
+            id: 0,
+            email: registration.email,
+            name: registration.name,
+            password: hash,
+            totp_secret: None,
+            totp_step: 0,
+        };
+        let user = self.users.insert(user).await?;
+        self.registrations.forget(&user.email).await?;
+        Ok(Some(user))
+    }
+
+    /// The user when the password is right. It takes as long when there is no
+    /// such user.
+    pub async fn recognise(&self, email: &str, password: &str) -> Result<Option<User>> {
+        let user = self.users.by_email(&tidy(email)).await?;
+        let hash = user.as_ref().map(|user| user.password.as_str());
+        let checked = self.passwords.check(password, hash).await?;
+        let Some(user) = user.filter(|_| checked.is_right()) else {
+            return Ok(None);
+        };
+        if let PasswordCheck::Upgrade(hash) = checked {
+            self.users.set_password(user.id, &hash).await?;
+        }
+        Ok(Some(user))
+    }
+
+    pub async fn find(&self, id: i64) -> Result<Option<User>> {
+        Ok(self.users.find(&id).await?)
+    }
+
+    /// Sends a link when the address has an account. The page says the same
+    /// when it has not.
+    #[transactional]
+    pub async fn forgot_password(&self, email: &str) -> Result<()> {
+        let Some(user) = self.users.by_email(&tidy(email)).await? else {
+            return Ok(());
+        };
+        let secret = tokens::generate()?;
+        let link = PasswordLink {
+            link: tokens::fingerprint(&secret),
+            user_id: user.id,
+            expires_at: self.now() + ONE_HOUR,
+        };
+        self.password_links.insert(link).await?;
+        let (email, name) = (user.email, user.name);
+        let forgotten = PasswordForgotten {
+            email,
+            name,
+            secret,
+        };
+        self.events.publish(forgotten).await?;
+        Ok(())
+    }
+
+    /// Sets a new password with the link from the mail. `None` when the link is
+    /// too old or was used.
+    #[transactional]
+    pub async fn reset_password(&self, secret: &str, password: &str) -> Result<Option<User>> {
+        let link = tokens::fingerprint(secret);
+        let Some(link) = self.password_links.find(&link).await? else {
+            return Ok(None);
+        };
+        if link.expires_at < self.now() {
+            return Ok(None);
+        }
+        let user = self.users.get(&link.user_id).await?;
+        self.change_password(&user, password).await?;
+        Ok(Some(user))
+    }
+
+    #[transactional]
+    pub async fn change_password(&self, user: &User, password: &str) -> Result<()> {
+        let hash = self.passwords.hash(password).await?;
+        self.users.set_password(user.id, &hash).await?;
+        self.password_links.forget(user.id).await?;
+        self.tell(user, "The password was changed.").await
+    }
+
+    /// Turns the second factor on when the code fits the secret. Answers with
+    /// codes for the day when the phone is lost. They are shown this one time.
+    #[transactional]
+    pub async fn add_second_factor(
+        &self,
+        user: &User,
+        secret: &str,
+        code: &str,
+    ) -> Result<Option<Vec<String>>> {
+        let Some(step) = totp::check(secret, code, self.now()) else {
+            return Ok(None);
+        };
+        self.users
+            .set_second_factor(user.id, Some(secret), step)
+            .await?;
+        self.recovery_codes.forget(user.id).await?;
+        let mut codes = Vec::new();
+        for _ in 0..8 {
+            let code = recovery_code()?;
+            let kept = RecoveryCode {
+                code: tokens::fingerprint(&code),
+                user_id: user.id,
+            };
+            self.recovery_codes.insert(kept).await?;
+            codes.push(code);
+        }
+        self.tell(user, "The second factor was turned on.").await?;
+        Ok(Some(codes))
+    }
+
+    #[transactional]
+    pub async fn remove_second_factor(&self, user: &User) -> Result<()> {
+        self.users.set_second_factor(user.id, None, 0).await?;
+        self.recovery_codes.forget(user.id).await?;
+        self.tell(user, "The second factor was turned off.").await
+    }
+
+    /// Checks a code from the app, or a recovery code, which works once.
+    pub async fn check_code(&self, user: &User, code: &str) -> Result<CodeCheck> {
+        let now = self.now();
+        if self.users.count_try(user.id, now / CODE_WINDOW).await? == 0 {
+            return Ok(CodeCheck::TooMany);
+        }
+        let step = user
+            .totp_secret
+            .as_deref()
+            .and_then(|secret| totp::check(secret, code, now));
+        let used = match step {
+            Some(step) => self.users.use_step(user.id, step).await?,
+            None => {
+                let code = tokens::fingerprint(&code.trim().to_lowercase());
+                self.recovery_codes.use_code(&code, user.id).await?
+            }
+        };
+        if used == 0 {
+            return Ok(CodeCheck::Wrong);
+        }
+        self.users.forget_tries(user.id).await?;
+        Ok(CodeCheck::Right)
+    }
+
+    async fn tell(&self, user: &User, what: &'static str) -> Result<()> {
+        let changed = AccountChanged {
+            email: user.email.clone(),
+            name: user.name.clone(),
+            what,
+        };
+        self.events.publish(changed).await?;
+        Ok(())
+    }
+}
+
+pub enum CodeCheck {
+    Right,
+    Wrong,
+    /// The person has to wait for up to a quarter of an hour.
+    TooMany,
+}
+
+/// One address is one user, whatever the letters look like.
+fn tidy(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+/// Four groups of four, such as `7f3a-02bc-91de-55c0`.
+fn recovery_code() -> Result<String> {
+    let random = tokens::fingerprint(&tokens::generate()?);
+    let groups = (0..4).map(|group| &random[group * 4..group * 4 + 4]);
+    Ok(groups.collect::<Vec<_>>().join("-"))
+}
+
+/// Links that nobody followed.
+#[scheduled(every = "1h", lock)]
+async fn remove_old_links(
+    registrations: Arc<dyn Registrations>,
+    password_links: Arc<dyn PasswordLinks>,
+    clock: Clock,
+) -> Result<(), DataError> {
+    let now = clock.unix_millis() / 1000;
+    registrations.tidy(now).await?;
+    password_links.tidy(now).await?;
+    Ok(())
+}

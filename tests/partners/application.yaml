@@ -1,0 +1,15 @@
+clients:
+  payments:
+    url: https://payments.example.com/api
+    timeout_ms: 2000
+    retries: 2
+    retry_delay_ms: 1
+    circuit_failures: 4
+    circuit_open_ms: 30000
+    bearer: "the token of this application"
+  profiles:
+    forward_token: true
+    retry_delay_ms: 1
+actuator:
+  role: operator
+  endpoints: [health, metrics, resilience, clients, caches]

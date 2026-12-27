@@ -1,0 +1,5 @@
+# Two services that are built together here, and run and released apart. They
+# share no code: each has its own idea of what the other one says.
+[workspace]
+resolver = "2"
+members = ["catalog", "orders"]

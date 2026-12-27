@@ -9,8 +9,11 @@ pub(crate) fn graph_order(
     let mut errors = Vec::new();
     for (index, name) in node_names.iter().enumerate() {
         if let Some(first) = indices.insert(name.clone(), index) {
-            errors.push(format!(
+            errors.push(crate::with_code(
+                "SCF0103",
+                format!(
                 "Scafra graph has duplicate output `{name}` at node indexes {first} and {index}"
+            ),
             ));
         }
     }
@@ -18,16 +21,22 @@ pub(crate) fn graph_order(
     let mut dependents = vec![Vec::new(); node_names.len()];
     for edge in edges {
         let Some(&consumer) = indices.get(&edge.consumer) else {
-            errors.push(format!(
-                "Scafra graph edge at {} has unknown consumer `{}`",
-                edge.source, edge.consumer
+            errors.push(crate::with_code(
+                "SCF0101",
+                format!(
+                    "Scafra graph edge at {} has unknown consumer `{}`",
+                    edge.source, edge.consumer
+                ),
             ));
             continue;
         };
         let Some(&dependency) = indices.get(&edge.dependency) else {
-            errors.push(format!(
-                "Scafra graph is missing dependency `{}` required by `{}` at {}",
-                edge.dependency, edge.consumer, edge.source
+            errors.push(crate::with_code(
+                "SCF0101",
+                format!(
+                    "Scafra graph is missing dependency `{}` required by `{}` at {}",
+                    edge.dependency, edge.consumer, edge.source
+                ),
             ));
             continue;
         };
@@ -45,18 +54,21 @@ pub(crate) fn graph_order(
         if !consumers.is_empty()
             && (!edge.shared || consumers.iter().any(|previous| !previous.shared))
         {
-            errors.push(format!(
+            errors.push(crate::with_code("SCF0106", format!(
                 "Scafra graph dependency `{}` has multiple consumers; declare the dependency as `Arc<{}>` at each consumer to share it",
                 edge.dependency, edge.dependency
-            ));
+            )));
         }
         if consumers
             .iter()
             .any(|previous| previous.consumer == edge.consumer)
         {
-            errors.push(format!(
-                "Scafra graph dependency `{}` is consumed more than once by `{}` at {}",
-                edge.dependency, edge.consumer, edge.source
+            errors.push(crate::with_code(
+                "SCF0106",
+                format!(
+                    "Scafra graph dependency `{}` is consumed more than once by `{}` at {}",
+                    edge.dependency, edge.consumer, edge.source
+                ),
             ));
         }
         consumers.push(edge);
@@ -112,8 +124,9 @@ pub(crate) fn graph_order(
         .into_iter()
         .collect::<Vec<_>>()
         .join(", ");
-    Err(vec![format!(
-        "Scafra graph contains a dependency cycle: {path} (declarations: {sources})"
+    Err(vec![crate::with_code(
+        "SCF0104",
+        format!("Scafra graph contains a dependency cycle: {path} (declarations: {sources})"),
     )])
 }
 

@@ -23,7 +23,7 @@ pub(crate) fn protected(headers: &HeaderMap, config: &ActuatorConfig) -> Option<
         .get("authorization")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
-        .is_some_and(|candidate| candidate == token);
+        .is_some_and(|candidate| scafra_foundation::same_secret(candidate, token));
     (!valid).then(unauthorized)
 }
 
@@ -31,10 +31,16 @@ fn unauthorized() -> Response {
     // Actuator security is independently configured and always uses Bearer.
     let error = HttpError::Unauthorized;
     let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, [("www-authenticate", "Bearer")], axum::Json(error)).into_response()
+    (
+        status,
+        [("www-authenticate", "Bearer")],
+        axum::Extension(error.problem()),
+        axum::Json(error),
+    )
+        .into_response()
 }
 
-fn error_response(error: HttpError) -> Response {
+pub(crate) fn error_response(error: HttpError) -> Response {
     let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, axum::Json(error)).into_response()
+    (status, axum::Extension(error.problem()), axum::Json(error)).into_response()
 }

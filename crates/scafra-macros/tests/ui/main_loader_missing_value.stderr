@@ -1,4 +1,5 @@
 error: expected `=`
+         help: `scafra explain SCF0204` tells more
  --> tests/ui/main_loader_missing_value.rs:2:5
   |
 2 |     #[scafra_macros::main(config_loader)]

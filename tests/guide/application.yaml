@@ -1,0 +1,18 @@
+data:
+  url: "sqlite::memory:"
+  migrate: true
+  databases:
+    reporting: { url: "sqlite::memory:" }
+security:
+  enabled: true
+  session:
+    enabled: true
+clients:
+  payments: { url: "http://127.0.0.1:1" }
+mail:
+  from: Shop <shop@example.com>
+post:
+  sender: ada
+  password: only-for-tests
+queue:
+  desks: 2

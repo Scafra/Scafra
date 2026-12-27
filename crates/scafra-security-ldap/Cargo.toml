@@ -1,0 +1,20 @@
+[package]
+name = "scafra-security-ldap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Login with Active Directory and other LDAP directories for Scafra applications"
+
+[dependencies]
+async-trait.workspace = true
+ldap3 = { version = "0.12.1", default-features = false, features = ["tls-rustls-ring"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+scafra = { workspace = true, features = ["security"] }
+scafra-session.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true

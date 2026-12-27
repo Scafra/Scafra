@@ -212,3 +212,77 @@ async fn explicit_clock_skew_changes_expiry_and_not_before_acceptance() {
         }
     }
 }
+
+#[tokio::test]
+async fn a_token_that_leaves_out_what_is_checked_is_refused() {
+    let whole = claims(Some(4_102_444_800), ISSUER, AUDIENCE, "profile.read");
+    let router = router();
+    let status = |claims: Value| {
+        let router = router.clone();
+        async move { send(&router, Some(&token(claims, JWT_SECRET))).await.0 }
+    };
+    assert_eq!(status(whole.clone()).await, StatusCode::OK);
+    for name in ["iss", "aud", "exp"] {
+        let mut without = whole.clone();
+        without.as_object_mut().expect("an object").remove(name);
+        assert_eq!(status(without).await, StatusCode::UNAUTHORIZED, "{name}");
+    }
+    let unreadable = [
+        ("iss", json!({ "name": ISSUER })),
+        ("iss", Value::Null),
+        ("aud", json!(7)),
+        ("aud", json!([])),
+        ("exp", json!("4102444800")),
+        ("nbf", json!("4102444800")),
+        ("nbf", json!([1])),
+    ];
+    for (name, value) in unreadable {
+        let mut wrong = whole.clone();
+        wrong[name] = value.clone();
+        assert_eq!(
+            status(wrong).await,
+            StatusCode::UNAUTHORIZED,
+            "{name}: {value}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_remembered_token_ends_when_it_says_and_another_signature_does_not_pass() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time")
+        .as_secs();
+    for remember in [0, 1000] {
+        let jwt = JwtConfig {
+            enabled: true,
+            secret: Some(JWT_SECRET.to_owned()),
+            leeway_seconds: 0,
+            remember,
+            ..Default::default()
+        };
+        let config = SecurityConfig {
+            enabled: true,
+            jwt,
+            ..Default::default()
+        };
+        let resource = Router::new().route("/resource", get(|| async { "authorized" }));
+        let router = layer(resource, config);
+        let good = token(
+            json!({"sub": "ada", "exp": now + 3 + 3 * remember.min(1) as u64}),
+            JWT_SECRET,
+        );
+        for _ in 0..3 {
+            assert_eq!(send(&router, Some(&good)).await.0, StatusCode::OK);
+        }
+        let (rest, signature) = good.rsplit_once('.').expect("a signature");
+        let first = if signature.starts_with('A') { "B" } else { "A" };
+        let forged = format!("{rest}.{first}{}", &signature[1..]);
+        assert_eq!(
+            send(&router, Some(&forged)).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(4100)).await;
+        assert_eq!(send(&router, Some(&good)).await.0, StatusCode::UNAUTHORIZED);
+    }
+}

@@ -43,10 +43,11 @@ adding every `mod` declaration to `main.rs`.
 
 The same macro generates the typed dependency graph from these source files.
 During standard startup, graph providers are constructed in dependency order
-and controller instances are registered with their routes. An application can
-also add an application-owned `build.rs` and call
-`scafra_build::discover_graph("src/main")` when it needs the generated graph
-artifact in a custom build pipeline.
+and controller instances are registered with their routes.
+
+The project has a small `build.rs`. It calls `scafra_build::track_sources()`,
+because Cargo only notices a new file through a build script. Without it the
+macro does not see a new file before another file changes as well.
 
 The generated files remain normal Rust code. Visibility, imports, compiler
 diagnostics, and application ownership are still explicit.

@@ -1,0 +1,19 @@
+[package]
+name = "company"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Logins at the systems of a company: LDAP and SAML"
+
+# Not a member of the workspace above, for the same reason as `tests/shop`.
+[workspace]
+
+[dependencies]
+scafra = { path = "../../crates/scafra", features = ["security"] }
+scafra-security-ldap = { path = "../../crates/scafra-security-ldap" }
+scafra-security-saml = { path = "../../crates/scafra-security-saml" }
+scafra-session = { path = "../../crates/scafra-session" }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["cookies"] }
+scafra = { path = "../../crates/scafra", features = ["test"] }

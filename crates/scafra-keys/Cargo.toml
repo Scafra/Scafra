@@ -1,0 +1,31 @@
+[package]
+name = "scafra-keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "API keys for programs and passkeys for people, for Scafra applications"
+
+[features]
+default = []
+# Logins without a password, with WebAuthn.
+passkeys = ["dep:base64", "dep:serde_json", "dep:url", "dep:uuid", "dep:webauthn-rs"]
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["scafra/sqlite"]
+
+[dependencies]
+axum.workspace = true
+base64 = { workspace = true, optional = true }
+scafra = { workspace = true, features = ["data", "security"] }
+scafra-security = { workspace = true, features = ["tokens"] }
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing.workspace = true
+url = { version = "2.5.9", optional = true }
+uuid = { workspace = true, features = ["v4"], optional = true }
+webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"], optional = true }
+
+[package.metadata.docs.rs]
+all-features = true

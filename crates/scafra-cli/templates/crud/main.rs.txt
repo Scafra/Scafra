@@ -1,0 +1,6 @@
+mod tasks;
+#[cfg(test)]
+mod tests;
+
+#[scafra::main]
+async fn main() {}

@@ -34,8 +34,13 @@
 //! Authorization declarations retain their root paths and are shared with
 //! HTTP-only code through `scafra-foundation`.
 
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+
+mod audit;
 mod authentication;
 mod config;
+mod identity;
 #[cfg(feature = "jwks")]
 mod jwks;
 #[cfg(not(feature = "jwks"))]
@@ -51,13 +56,34 @@ mod jwks {
 #[cfg(feature = "jwt")]
 mod jwt;
 mod middleware;
+#[cfg(feature = "passwords")]
+mod passwords;
 mod policy;
+#[cfg(feature = "jwt")]
+mod remembered;
+#[cfg(feature = "tokens")]
+pub mod tokens;
+#[cfg(feature = "totp")]
+pub mod totp;
 
-pub use config::{BasicAuthConfig, JwtConfig, SecurityConfig};
-pub use middleware::{
-    authorize_route, context_layer, guard_axum_router, layer, layer_with_route_policies,
-    SecurityContext,
+#[doc(hidden)]
+pub use audit::record as record_audit_event;
+pub use audit::{Audit, AuditError, AuditEvent, AuditSink};
+pub use config::{
+    ApiKeyConfig, AuditConfig, BasicAuthConfig, JwtConfig, PasswordConfig, SameSite,
+    SecurityConfig, SessionConfig,
 };
+#[doc(hidden)]
+pub use identity::{allow, caller};
+pub use identity::{AccessDenied, Authenticate, AuthenticationError, Authenticators, CurrentUser};
+#[cfg(feature = "test")]
+pub use middleware::TestUser;
+pub use middleware::{
+    authorize_route, context_layer, context_layer_with, guard_axum_router, layer,
+    layer_with_route_policies, recognise_caller, SecurityContext,
+};
+#[cfg(feature = "passwords")]
+pub use passwords::{PasswordCheck, PasswordError, Passwords};
 pub use policy::{
     AuthorizationMode, AuthorizationPolicy, ControllerAuthorizationRegistration,
     RouteAuthorizationMetadata,

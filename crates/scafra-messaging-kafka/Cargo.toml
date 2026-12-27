@@ -1,0 +1,22 @@
+[package]
+name = "scafra-messaging-kafka"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Apache Kafka for the messages of Scafra applications"
+
+[features]
+default = []
+# TLS and SASL, with an OpenSSL that is built from its source.
+tls = ["rdkafka/ssl-vendored"]
+
+[dependencies]
+async-trait.workspace = true
+rdkafka = { version = "0.40", default-features = false, features = ["cmake-build", "libz-static", "tokio"] }
+scafra = { workspace = true, features = ["worker"] }
+scafra-messaging.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true

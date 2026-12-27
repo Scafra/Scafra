@@ -77,7 +77,11 @@ async fn finalized_builder_and_cleanup_receive_the_authoritative_configuration()
         ) -> Result<(), scafra::core::GraphError> {
             assert_eq!(reason, ShutdownReason::StartupFailure);
             assert!(self.cancelled.load(Ordering::SeqCst));
-            assert_eq!(policy, ShutdownPolicy::new(Duration::from_secs(2), false));
+            // Every step of the shutdown shares one deadline, so a resource gets
+            // what is left of the configured period and never more than it.
+            assert!(policy.grace_period() <= Duration::from_secs(2));
+            assert!(policy.grace_period() > Duration::from_secs(1));
+            assert!(!policy.force_after_grace());
             self.finished.store(true, Ordering::SeqCst);
             Ok(())
         }

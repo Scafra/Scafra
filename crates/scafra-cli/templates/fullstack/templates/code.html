@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Your code{% endblock %}
+{% block main %}
+<h1>Your code</h1>
+<form method="post" action="/login/code" class="card">
+<label for="code">The code from your app, or a recovery code</label>
+<input id="code" autocomplete="one-time-code" autofocus required {{ form.blank_field("code") }}>
+{{ form.error_text("code") }}
+<button>Sign in</button>
+</form>
+<p><a href="/login">Start again</a></p>
+{% endblock %}

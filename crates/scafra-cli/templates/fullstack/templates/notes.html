@@ -1,0 +1,30 @@
+{% extends "signed_in.html" %}
+{% block title %}Notes{% endblock %}
+{% block main %}
+<h1>Hello {{ name }}</h1>
+{% include "message.html" %}
+{% block notes %}
+<section id="notes" class="card">
+<form method="post" action="/notes" hx-post="/notes" hx-target="#notes" hx-swap="outerHTML">
+<label for="text">A new note</label>
+<div class="row">
+<input id="text" {{ form.field("text") }}>
+<button>Add</button>
+</div>
+{{ form.error_text("text") }}
+</form>
+<ul>
+{% for note in notes %}
+<li>
+<span>{{ note.text }}</span>
+<form method="post" action="/notes/{{ note.id }}/remove" hx-post="/notes/{{ note.id }}/remove" hx-target="#notes" hx-swap="outerHTML">
+<button class="link" aria-label="Remove {{ note.text }}">Remove</button>
+</form>
+</li>
+{% else %}
+<li>There is nothing here yet.</li>
+{% endfor %}
+</ul>
+</section>
+{% endblock %}
+{% endblock %}

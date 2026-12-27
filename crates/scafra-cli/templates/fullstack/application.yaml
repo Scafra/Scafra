@@ -1,0 +1,20 @@
+# Settings for every environment. A variable such as SCAFRA_SERVER_PORT or
+# SCAFRA_DATA_URL replaces a value.
+scafra:
+  profiles:
+    active: dev # production: SCAFRA_PROFILE=production
+server:
+  host: 127.0.0.1
+  port: 8080
+actuator:
+  endpoints: [health, live, ready]
+security:
+  enabled: true
+  permit_all: [/health, /health/started, /live, /ready]
+  session:
+    enabled: true
+    login_path: /login
+  audit:
+    database: true
+mail:
+  from: __NAME__ <no-reply@example.com>

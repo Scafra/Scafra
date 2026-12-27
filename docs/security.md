@@ -1,40 +1,20 @@
-# HTTP authentication and authorization
+# Security
 
-See [HTTP API errors](http-errors.md) for authentication/authorization JSON,
-configured challenges, hidden-denial privacy, and redaction.
+This page has the details of tokens, roles and scopes. The [guide](guide.md#security)
+shows the rest with examples: logins in a cookie, users with a password and a
+second factor, passkeys, keys for programs, login at an identity provider, and
+the audit log.
 
-## Required Cargo capabilities
+| To let in | Feature | See |
+| --- | --- | --- |
+| People with a password | `accounts` | [Guide](guide.md#users-with-a-password) |
+| People with a login elsewhere | `scafra add login` | [Guide](guide.md#login-at-an-identity-provider) |
+| People with a company account | `scafra add ldap`, `scafra add saml` | [Guide](guide.md#login-with-a-company-account) |
+| Programs with a token from an identity provider | `jwks` | [JWT roles and scopes](#jwt-roles-and-scopes) |
+| Programs with a token of your own | `jwt`, `security` | [HTTP responses and configuration](#http-responses-and-configuration) |
 
-Select `security` for Basic/static bearer, `jwt` for local token verification,
-or `jwks` for remote keys/discovery. HTTP alone does not link enforcement.
-Protected metadata without selected/enabled enforcement rejects router startup.
-Authorization declarations live in foundation with compatible web/security
-re-exports. See [modules](modules.md) for migration and guarantees.
-
-
-Scafra supports shared bearer tokens, HTTP Basic credentials, and JWT resource
-server validation. Route and controller policies use the configured
-authenticator; they do not introduce a second identity system.
-
-## Crate API and modules
-
-`scafra-security` keeps its public API at the crate root. Existing imports of
-`SecurityConfig`, `BasicAuthConfig`, `JwtConfig`, authorization policy types,
-registration metadata, `layer`, and `layer_with_route_policies` remain valid.
-The implementation is organized by responsibility:
-
-- `config` defines security configuration defaults and validation.
-- `policy` defines controller and route requirements and matches route paths.
-- `middleware` applies those decisions to Axum requests and responses.
-- `authentication` parses shared bearer and Basic credentials.
-- `jwt` validates signatures and standard claims and extracts roles/scopes.
-- `jwks` performs OIDC discovery, retrieves RSA key sets, and refreshes a
-  per-router cache.
-
-These modules are implementation details; callers should continue using the
-crate-root API. Configuration debug output redacts bearer tokens, Basic
-usernames and passwords, JWT HMAC secrets, and issuer/JWKS URLs. The crate does
-not log credentials or include them in authentication responses.
+A route that asks for a login does not start without one configured. Debug output
+hides tokens and passwords, and they are never logged.
 
 ## Defaults
 
@@ -199,7 +179,8 @@ Scafra does not support inline or file-based static JWKS configuration.
 
 The current validation contract keeps issuer and audience checks optional:
 `issuer_uri`, when configured, is also the exact expected `iss` value, and a
-non-empty `audiences` list is enforced. Empty audience entries are rejected at
+non-empty `audiences` list is enforced. A token that leaves out a claim that is
+checked is refused. Empty audience entries are rejected at
 configuration validation. Direct JWKS configuration can therefore be used
 without issuer discovery, as before, but operators should configure both the
 issuer and audience whenever the provider supplies them.
@@ -265,7 +246,7 @@ The [configuration reference](configuration-reference.md) defines bounds and
 all override sources. Invalid enabled actuator credentials now fail checked
 router construction; the legacy infallible router remains fail-closed.
 
-## Migration impact and limits
+## Moving from 0.1
 
 Existing applications with security disabled keep their public-by-default
 behavior. Existing applications with security enabled keep the global
@@ -281,13 +262,8 @@ missing expiration claims, and expired tokens remain `401`.
 
 Scafra does not fetch user roles from an external directory or interpret
 provider-specific nested role claims; applications must issue the documented
-claim shapes. Scafra does not terminate TLS, so deploy Basic authentication,
-shared bearer tokens, and JWTs over HTTPS.
-
-The configuration types retain their existing serde shape and crate-root
-imports. Their `Debug` representation now redacts credential values; code that
-compared the old debug-formatted output should account for that intentional
-diagnostic change.
+claim shapes. Use HTTPS, from a proxy or with the feature `tls`, because Basic
+authentication, shared bearer tokens and JWTs can be read on the way otherwise.
 
 ## Authorization through router composition
 

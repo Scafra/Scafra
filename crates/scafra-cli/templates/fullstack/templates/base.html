@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · __NAME__</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{ scafra::asset("app.css") }}">
+<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}'>
+<script src="{{ scafra::asset("htmx.min.js") }}" defer></script>
+</head>
+<body>
+<header>
+<a class="brand" href="/">__NAME__</a>
+{% block nav %}{% endblock %}
+</header>
+<main>
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

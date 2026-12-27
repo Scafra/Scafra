@@ -4,6 +4,7 @@ use std::time::Duration;
 
 /// The framework-neutral cause selected for an application shutdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum ShutdownReason {
     /// An external signal or adapter notification requested shutdown.
     Signal,

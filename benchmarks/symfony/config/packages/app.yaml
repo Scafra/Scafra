@@ -1,0 +1,31 @@
+framework:
+    secret: '%env(JWT_SECRET)%'
+    http_method_override: false
+    handle_all_throwables: true
+    php_errors: { log: true }
+    router: { utf8: true }
+doctrine:
+    dbal:
+        driver: pdo_pgsql
+        host: '%env(DB_HOST)%'
+        port: '%env(DB_PORT)%'
+        dbname: '%env(DB_NAME)%'
+        user: '%env(DB_USER)%'
+        password: '%env(DB_PASSWORD)%'
+        server_version: '16'
+        persistent: true
+monolog:
+    handlers:
+        main: { type: stream, path: php://stderr, level: error }
+security:
+    providers:
+        users: { memory: ~ }
+    firewalls:
+        api:
+            pattern: ^/me$
+            stateless: true
+            provider: users
+            access_token:
+                token_handler: App\Tokens
+    access_control:
+        - { path: ^/me$, roles: ROLE_USER }

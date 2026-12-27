@@ -1,0 +1,6 @@
+error: route handlers must be async functions
+         help: `scafra explain SCF0210` tells more
+ --> tests/mistakes/get_on_a_function_that_waits.rs:4:1
+  |
+4 | fn orders() -> &'static str {
+  | ^^

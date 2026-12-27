@@ -1,0 +1,6 @@
+error: an entity needs exactly one field with `#[id]`
+         help: `scafra explain SCF0301` tells more
+ --> tests/mistakes/entity_without_an_id.rs:5:8
+  |
+5 | struct Product {
+  |        ^^^^^^^

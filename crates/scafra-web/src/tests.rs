@@ -122,7 +122,12 @@ fn internal_error_logs_do_not_expose_details() {
         .finish();
 
     tracing::subscriber::with_default(subscriber, || {
-        let _ = AppError::Internal("database password".to_owned()).into_response();
+        // Another test can use the same event for the first time right now,
+        // without a subscriber, and `tracing` remembers that until it is told.
+        for _ in 0..2 {
+            let _ = AppError::Internal("database password".to_owned()).into_response();
+            tracing::callsite::rebuild_interest_cache();
+        }
     });
 
     let logs = String::from_utf8(
@@ -329,7 +334,9 @@ async fn active_requests_drain_before_a_clean_shutdown() {
         listener,
         router,
         async move { Ok(shutdown.await) },
-        ShutdownPolicy::new(Duration::from_secs(1), true),
+        // Windows refuses a connection to a closed port only after about two
+        // seconds, and the request must still be draining then.
+        ShutdownPolicy::new(Duration::from_secs(10), true),
     ));
 
     let mut connection = TcpStream::connect(address)

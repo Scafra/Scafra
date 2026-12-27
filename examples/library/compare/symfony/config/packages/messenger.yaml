@@ -1,0 +1,12 @@
+framework:
+    messenger:
+        transports:
+            async: 'doctrine://default'
+        routing:
+            App\Message\BookLent: async
+
+when@test:
+    framework:
+        messenger:
+            transports:
+                async: 'sync://'

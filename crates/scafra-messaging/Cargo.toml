@@ -1,0 +1,38 @@
+[package]
+name = "scafra-messaging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Messages between services, with an outbox in the database"
+
+[features]
+default = []
+# Messages are saved in the main database of the application, in the same
+# transaction as everything else, and are sent from there.
+outbox = ["scafra/data"]
+# `?` turns a `SendError` into the answer of a route.
+web = ["scafra/web"]
+# `scafra asyncapi export` describes the topics and the messages.
+asyncapi = ["scafra/openapi"]
+# Any database will do to describe the API, at docs.rs and for comparisons.
+docs = ["scafra/sqlite"]
+
+[dependencies]
+async-trait.workspace = true
+base64.workspace = true
+scafra = { workspace = true, features = ["worker"] }
+scafra-macros.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+
+[package.metadata.docs.rs]
+all-features = true

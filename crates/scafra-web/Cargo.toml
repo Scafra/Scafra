@@ -8,35 +8,64 @@ rust-version.workspace = true
 description = "Axum and Tokio integration for Scafra"
 
 [features]
+passwords = ["security", "scafra-security/totp", "scafra-security/tokens", "scafra-security/passwords"]
 default = []
+# HTTPS without a proxy.
+tls = ["dep:rustls-webpki", "dep:tokio-rustls"]
+# An experiment: HTTP/3 on the same port, over UDP.
+http3 = ["tls", "dep:h3", "dep:h3-quinn", "dep:quinn", "dep:bytes"]
+# Smaller answers than with gzip, for browsers that accept it.
+brotli = ["tower-http/compression-br"]
 security = ["dep:scafra-security"]
 actuator = ["dep:scafra-actuator"]
 jwt = ["security", "scafra-security/jwt"]
 jwks = ["jwt", "scafra-security/jwks"]
+openapi = ["dep:scafra-openapi"]
+test = ["security", "scafra-security/test"]
 standard = ["security", "actuator", "jwks"]
 
 [dependencies]
 axum.workspace = true
+bytes = { version = "1", optional = true }
+h3 = { version = "0.0.9", optional = true }
+h3-quinn = { version = "0.0.12", optional = true }
 http-body.workspace = true
 http-body-util.workspace = true
 hyper-util.workspace = true
 hyper = { version = "1", features = ["server", "http1", "http2"] }
 pin-project-lite.workspace = true
 scafra-core.workspace = true
-scafra-foundation.workspace = true
+scafra-foundation = { workspace = true, features = ["clock"] }
+scafra-dev.workspace = true
+futures-core = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 scafra-actuator = { workspace = true, optional = true }
 scafra-security = { workspace = true, optional = true }
 inventory.workspace = true
+quinn = { version = "0.11.12", default-features = false, features = ["log", "runtime-tokio", "rustls-ring"], optional = true }
+scafra-openapi = { workspace = true, optional = true }
+form_urlencoded = "1"
+httpdate = "1"
 serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+serde_urlencoded = "0.7"
+sha2.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "ring", "tls12"], optional = true }
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 hyper = { version = "1", features = ["client", "http2"] }
 tokio = { workspace = true, features = ["test-util"] }
 jsonwebtoken.workspace = true
 serde.workspace = true
 tracing-subscriber.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true

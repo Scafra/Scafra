@@ -1,0 +1,23 @@
+{% extends "staff/base.html" %}
+{% block title %}Products{% endblock %}
+{% block main %}
+<h1>Products</h1>
+{% include "staff/message.html" %}
+<p><a class="button" href="/staff/products/new">Add a product</a></p>
+<div class="scroll">
+<table>
+<thead><tr><th>Product</th><th>Category</th><th class="number">Price</th><th class="number">In stock</th><th>In the shop</th></tr></thead>
+<tbody>
+{% for product in products %}
+<tr>
+<td><a href="/staff/products/{{ product.id }}">{{ product.name }}</a></td>
+<td>{{ product.category.title() }}</td>
+<td class="number">{{ product.price() }}</td>
+<td class="number">{{ product.stock }}</td>
+<td>{% if product.visible %}Yes{% else %}Hidden{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

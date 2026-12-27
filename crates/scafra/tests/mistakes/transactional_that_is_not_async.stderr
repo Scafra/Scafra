@@ -1,0 +1,6 @@
+error: a `#[transactional]` function must be async
+         help: `scafra explain SCF0306` tells more
+ --> tests/mistakes/transactional_that_is_not_async.rs:4:1
+  |
+4 | fn pay() -> Result<(), DataError> {
+  | ^^
