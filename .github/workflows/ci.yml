@@ -169,6 +169,29 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl && sudo apt-get update && sudo apt-get install --yes musl-tools
       - run: scripts/${{ matrix.script }}.sh
 
+  # The tests above use the crates by path, so a build reads their source. A
+  # user gets the packages from crates.io, which can lack what the source has.
+  packaged-templates:
+    name: What scafra new and scafra add write, with the packaged crates
+    runs-on: ubuntu-latest
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: packaged-templates
+          # A staged crate keeps its version when its content changes, and
+          # Cargo would take its build from an older run.
+          cache-targets: false
+      - run: cargo fetch --locked
+      - run: python3 scripts/check-packaged-templates.py "$RUNNER_TEMP/packaged"
+
   restart:
     name: No call is refused while a new version starts
     runs-on: ubuntu-latest
