@@ -27,5 +27,10 @@ url = { version = "2.5.9", optional = true }
 uuid = { workspace = true, features = ["v4"], optional = true }
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"], optional = true }
 
+[package.metadata.scafra]
+# The crate does not build without a database, so `cargo package` and `cargo
+# publish` verify it with the one of `docs`. The published manifest is not changed.
+verify-features = ["docs"]
+
 [package.metadata.docs.rs]
 all-features = true

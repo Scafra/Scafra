@@ -23,5 +23,10 @@ serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
 
+[package.metadata.scafra]
+# The crate does not build without a database, so `cargo package` and `cargo
+# publish` verify it with the one of `docs`. The published manifest is not changed.
+verify-features = ["docs"]
+
 [package.metadata.docs.rs]
 all-features = true

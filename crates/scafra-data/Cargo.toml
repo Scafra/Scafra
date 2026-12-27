@@ -45,5 +45,10 @@ tracing.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 
+[package.metadata.scafra]
+# The crate does not build without a database, so `cargo package` and `cargo
+# publish` verify it with one. The published manifest is not changed.
+verify-features = ["sqlite"]
+
 [package.metadata.docs.rs]
 all-features = true

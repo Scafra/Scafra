@@ -24,6 +24,14 @@ jobs:
     runs-on: ubuntu-latest
     # crates.io trusts this workflow in this environment, and nothing else.
     environment: crates-io
+    # crates.io lets new crates in slowly, and the script waits for it.
+    timeout-minutes: 360
+    env:
+      # Trusted publishing cannot create a crate. For a release with new
+      # crates, an owner keeps a crates.io token with publish-new and
+      # publish-update as the secret CRATES_IO_TOKEN of this environment, and
+      # removes it afterwards. Without it, the token comes from trusted publishing.
+      OWNER_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
     permissions:
       contents: write # the release at GitHub
       id-token: write # says to crates.io and to Sigstore which workflow this is
@@ -173,12 +181,13 @@ jobs:
           sbom-path: release/scafra.cdx.json
 
       - name: Ask crates.io for a token that lasts for minutes
+        if: env.OWNER_TOKEN == ''
         id: crates-io
         uses: rust-lang/crates-io-auth-action@v1
 
       - name: Publish crates in dependency order
         env:
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ env.OWNER_TOKEN || steps.crates-io.outputs.token }}
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
         shell: bash
         run: |
@@ -235,27 +244,7 @@ jobs:
             scafra-security-ldap
             scafra-security-saml
           )
-          wait_for_index() {
-            local package="$1"
-            for attempt in {1..18}; do
-              if (cd "$RUNNER_TEMP" && cargo info --registry crates-io "$package@$RELEASE_VERSION" >/dev/null 2>&1); then
-                return 0
-              fi
-              echo "Waiting for $package $RELEASE_VERSION to appear in the crates.io index ($attempt/18)"
-              sleep 10
-            done
-            echo "$package $RELEASE_VERSION did not appear in the crates.io index in time" >&2
-            return 1
-          }
-          for package in "${packages[@]}"; do
-            if (cd "$RUNNER_TEMP" && cargo info --registry crates-io "$package@$RELEASE_VERSION" >/dev/null 2>&1); then
-              echo "$package $RELEASE_VERSION is already published; skipping"
-              continue
-            fi
-            echo "Publishing $package"
-            cargo publish --package "$package" --locked --allow-dirty
-            wait_for_index "$package"
-          done
+          scripts/publish-crates.sh "${packages[@]}"
 
       - name: Put the packages, their list and their sums at the release
         if: github.event_name == 'push'

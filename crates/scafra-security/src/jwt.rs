@@ -7,7 +7,7 @@ use crate::remembered::SignedBy;
 use crate::{
     authentication::Principal, config::JwtConfig, jwks::JwksCache, remembered::Remembered,
 };
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+use jsonwebtoken::{decode, get_current_timestamp, Algorithm, DecodingKey, Validation};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -70,9 +70,19 @@ fn validation(config: &JwtConfig, algorithm: Algorithm) -> Validation {
 /// Who the token is for, and until when it is good.
 fn principal(token: &str, key: &DecodingKey, validation: &Validation) -> Option<(Principal, u64)> {
     let data = decode::<Claims>(token, key, validation).ok()?;
-    // `jsonwebtoken` passes over a time that it cannot read.
-    if !matches!(data.claims.nbf, Value::Null | Value::Number(_)) {
-        return None;
+    // `jsonwebtoken` passes over a time below 0 or from 2^64 on, such as 1e25,
+    // so a token that begins in a thousand years would be good now. Scafra
+    // compares every time that is a number itself.
+    match &data.claims.nbf {
+        Value::Null => {}
+        Value::Number(begins) => {
+            let begins = begins.as_f64()?;
+            let latest = get_current_timestamp().saturating_add(validation.leeway);
+            if begins.is_nan() || begins > latest as f64 {
+                return None;
+            }
+        }
+        _ => return None,
     }
     // It is a second earlier than `jsonwebtoken`, which rounds. One that cannot
     // be read is not remembered.

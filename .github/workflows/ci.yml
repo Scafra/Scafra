@@ -294,7 +294,9 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: python3 scripts/guide-code.py --check
-      - run: python3 scripts/build-docs.py
+      # The build cache can bring back part of an earlier site, and the script
+      # does not write into a folder with other files.
+      - run: rm -rf target/site && python3 scripts/build-docs.py
 
   consumers:
     name: Consumer ${{ matrix.case }} / Rust ${{ matrix.rust }}

@@ -20,5 +20,10 @@ scafra-data = { workspace = true, features = ["seaorm"] }
 sea-orm.workspace = true
 sea-query-sqlx = { version = "0.9", default-features = false }
 
+[package.metadata.scafra]
+# The crate does not build without a database, so `cargo package` and `cargo
+# publish` verify it with one. The published manifest is not changed.
+verify-features = ["sqlite"]
+
 [package.metadata.docs.rs]
 all-features = true
