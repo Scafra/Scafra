@@ -180,7 +180,11 @@ jobs:
         shell: bash
         run: |
           mkdir release
-          cargo package --workspace --locked --allow-dirty --no-verify
+          # The crates that are published: `--workspace` would also pack the
+          # test crates, which have `publish = false` and no versions.
+          selected=$(cargo metadata --no-deps --format-version 1 --locked |
+            jq -r '.packages[] | select(.publish != []) | "--package \(.name)"')
+          cargo package $selected --locked --allow-dirty --no-verify
           cp target/package/*.crate release/
           python3 scripts/sbom.py > release/scafra.cdx.json
           (cd release && sha256sum * > SHA256SUMS)
