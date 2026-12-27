@@ -2,9 +2,8 @@
 # Publishes the workspace crates to crates.io in the order of
 # .github/workflows/publish.yml, skipping those already published at the
 # version. The workflow runs it with a token from trusted publishing. A crate
-# that is not yet on crates.io cannot be created that way: its owner runs this
-# script once with their own token (`cargo login`), and the workflow takes over
-# from the next version.
+# that is not yet on crates.io cannot be created that way: for such a release
+# the workflow uses an owner's token from the secret CRATES_IO_TOKEN instead.
 #
 # crates.io limits how fast crates may be published, new crates most of all. On
 # such an answer the script waits for the time crates.io gives and tries again.
