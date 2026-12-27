@@ -155,6 +155,24 @@ mod tests {
         std::env::temp_dir().join(format!("scafra-port-{}-{number}", std::process::id()))
     }
 
+    /// Says a free port in the file and gives it with `command`. Between
+    /// finding a port and holding it, another program on the computer may take
+    /// it, and then `give` rightly holds nothing; another port is tried.
+    fn give_a_free_port(port: &mut DevPort, command: &mut Command) -> SocketAddr {
+        fs::create_dir_all(port.file.parent().unwrap()).unwrap();
+        for _ in 0..20 {
+            let free = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = free.local_addr().unwrap();
+            drop(free);
+            fs::write(&port.file, address.to_string()).unwrap();
+            port.give(command);
+            if port.held.is_some() {
+                return address;
+            }
+        }
+        panic!("no free port could be held");
+    }
+
     #[test]
     fn a_port_is_kept_between_two_versions() {
         let root = folder();
@@ -164,14 +182,8 @@ mod tests {
         port.give(&mut first);
         assert!(port.held.is_none());
 
-        let free = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = free.local_addr().unwrap();
-        drop(free);
-        fs::create_dir_all(root.join("target/scafra")).unwrap();
-        fs::write(&port.file, address.to_string()).unwrap();
         let mut second = Command::new("sh");
-        port.give(&mut second);
-        assert!(port.held.is_some());
+        let address = give_a_free_port(&mut port, &mut second);
         // Nobody has accepted, and still nobody is refused.
         let mut waiting = TcpStream::connect(address).unwrap();
         let mut child = second
@@ -199,9 +211,7 @@ mod tests {
         assert!(TcpStream::connect(address).is_err());
 
         // The configuration names another port now.
-        fs::write(&port.file, address.to_string()).unwrap();
-        port.give(&mut Command::new("true"));
-        assert!(port.held.is_some());
+        give_a_free_port(&mut port, &mut Command::new("true"));
         fs::write(&port.file, "127.0.0.1:1").unwrap();
         port.follow();
         assert!(port.held.is_none());
