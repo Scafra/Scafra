@@ -247,6 +247,47 @@ async fn a_token_that_leaves_out_what_is_checked_is_refused() {
     }
 }
 
+// `jsonwebtoken` passes over a time below 0 or from 2^64 on. A token that
+// begins later is refused all the same, and also the second time it comes.
+#[tokio::test]
+async fn a_token_that_begins_later_is_refused_however_the_time_is_written() {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a time")
+        .as_secs();
+    let router = router();
+    let status = |begins: Value| {
+        let router = router.clone();
+        let mut claims = claims(Some(4_102_444_800), ISSUER, AUDIENCE, "profile.read");
+        claims["nbf"] = begins;
+        async move {
+            let token = token(claims, JWT_SECRET);
+            let first = send(&router, Some(&token)).await.0;
+            let again = send(&router, Some(&token)).await.0;
+            assert_eq!(first, again, "a remembered token answers the same");
+            first
+        }
+    };
+    let later: [Value; 5] = [
+        serde_json::from_str("18446744073709551616").expect("2^64"),
+        serde_json::from_str("99999999999999999999999").expect("a number"),
+        serde_json::from_str("55000000000000819855292033E00000000000").expect("a number"),
+        json!(1e25),
+        json!(now as f64 + 3600.5),
+    ];
+    for begins in later {
+        assert_eq!(
+            status(begins.clone()).await,
+            StatusCode::UNAUTHORIZED,
+            "nbf {begins}"
+        );
+    }
+    // A time with a fraction is a time (RFC 7519), and one that has passed is good.
+    for begins in [json!(1_000_000_000.5), json!(now - 10), json!(-1)] {
+        assert_eq!(status(begins.clone()).await, StatusCode::OK, "nbf {begins}");
+    }
+}
+
 #[tokio::test]
 async fn a_remembered_token_ends_when_it_says_and_another_signature_does_not_pass() {
     let now = std::time::SystemTime::now()

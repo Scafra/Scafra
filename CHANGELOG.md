@@ -2,7 +2,20 @@
 
 ## 2.0.0
 
-The first stable release of 2.0. It is the same as 2.0.0-rc.4.
+The first stable release of 2.0. It is 2.0.0-rc.4 with these changes:
+
+**Security**
+
+- A JWT whose `nbf` (not before) is a number below 0 or from 2^64 on, such as
+  `1e25`, is compared by Scafra itself. `jsonwebtoken` passed over such a time,
+  so a token signed with a right key that begins in the far future was good at
+  once. It came with rc.4 and earlier.
+
+**Fixed**
+
+- Graph errors name a source with `/` on every system.
+- `scafra new` writes a path that Cargo can follow when the project folder is
+  reached through a link, as on macOS.
 
 ## 2.0.0-rc.4
 
