@@ -218,7 +218,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [ubuntu-24.04-arm, macos-15, windows-2025]
+        # GitHub has had too few Apple silicon runners for macos-15; the Intel
+        # ones are another pool. Back to macos-15 when it has room again.
+        system: [ubuntu-24.04-arm, macos-15-intel, windows-2025]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
