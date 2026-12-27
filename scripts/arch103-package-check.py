@@ -68,7 +68,9 @@ def main():
         package = packages[name]
         # Build and verify the extracted archive, using only the staged registry
         # source for all dependencies. No workspace path patches are supplied.
-        run(["cargo", "package", "-p", name, "--locked", "--allow-dirty", "--offline", *config], label=name)
+        features = ((package.get("metadata") or {}).get("scafra") or {}).get("verify-features", [])
+        selected = ["--features", ",".join(features)] if features else []
+        run(["cargo", "package", "-p", name, "--locked", "--allow-dirty", "--offline", *selected, *config], label=name)
         archive = target / "package" / f"{name}-{package['version']}.crate"
         with tarfile.open(archive) as source:
             for member in source.getmembers():

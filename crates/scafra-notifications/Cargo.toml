@@ -28,5 +28,10 @@ thiserror.workspace = true
 tracing.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
+[package.metadata.scafra]
+# The crate does not build without a database, so `cargo package` and `cargo
+# publish` verify it with the one of `docs`. The published manifest is not changed.
+verify-features = ["docs"]
+
 [package.metadata.docs.rs]
 all-features = true

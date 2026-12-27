@@ -235,27 +235,7 @@ jobs:
             scafra-security-ldap
             scafra-security-saml
           )
-          wait_for_index() {
-            local package="$1"
-            for attempt in {1..18}; do
-              if (cd "$RUNNER_TEMP" && cargo info --registry crates-io "$package@$RELEASE_VERSION" >/dev/null 2>&1); then
-                return 0
-              fi
-              echo "Waiting for $package $RELEASE_VERSION to appear in the crates.io index ($attempt/18)"
-              sleep 10
-            done
-            echo "$package $RELEASE_VERSION did not appear in the crates.io index in time" >&2
-            return 1
-          }
-          for package in "${packages[@]}"; do
-            if (cd "$RUNNER_TEMP" && cargo info --registry crates-io "$package@$RELEASE_VERSION" >/dev/null 2>&1); then
-              echo "$package $RELEASE_VERSION is already published; skipping"
-              continue
-            fi
-            echo "Publishing $package"
-            cargo publish --package "$package" --locked --allow-dirty
-            wait_for_index "$package"
-          done
+          scripts/publish-crates.sh "${packages[@]}"
 
       - name: Put the packages, their list and their sums at the release
         if: github.event_name == 'push'
