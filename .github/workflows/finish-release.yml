@@ -1,0 +1,36 @@
+name: Finish a release
+
+# crates.io lets new crates in slowly, and a publish run may stop before all of
+# them are out: its time limit, the network, crates.io itself. Every hour this
+# looks at the newest release tag. When a crate of it is still missing on
+# crates.io and the publish run for that tag has stopped, the run is started
+# again. It goes on from where it stopped, as it skips what is published, and
+# it still requires that CI and Security passed for the commit.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # starts the publish run again
+  contents: read
+
+concurrency:
+  group: finish-release
+  cancel-in-progress: false
+
+jobs:
+  finish:
+    name: Start a stopped publish run again
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Start the publish run again while crates are missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: scripts/finish-release.sh
