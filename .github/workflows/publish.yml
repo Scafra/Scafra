@@ -34,6 +34,7 @@ jobs:
       OWNER_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
     permissions:
       contents: write # the release at GitHub
+      actions: read # whether CI and Security passed for the commit
       id-token: write # says to crates.io and to Sigstore which workflow this is
       attestations: write
       artifact-metadata: write
@@ -76,17 +77,32 @@ jobs:
           python3 scripts/check-api-policy.py
           python3 -m unittest discover -s scripts -p 'test_api_policy.py'
 
-      - name: Check workspace
-        run: cargo check --workspace --all-features
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
-      - name: Run tests
-        run: cargo test --workspace --all-features --locked
+      # CI and Security test every commit on main, so they are not run again
+      # here: what is published must have passed them, for this very commit.
+      # A run that is still going is waited for; a failed one stops the release.
+      - name: Require that CI and Security passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          for workflow in ci.yml security.yml; do
+            for attempt in {1..120}; do
+              runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&per_page=50" \
+                --jq '[.workflow_runs[] | select(.event == "push" or .event == "pull_request")]')
+              if jq -e 'any(.[]; .conclusion == "success")' <<<"$runs" >/dev/null; then
+                echo "$workflow passed for $GITHUB_SHA"
+                continue 2
+              fi
+              if ! jq -e 'any(.[]; .status != "completed")' <<<"$runs" >/dev/null; then
+                echo "$workflow has not passed for $GITHUB_SHA; release nothing" >&2
+                exit 1
+              fi
+              echo "Waiting for $workflow on $GITHUB_SHA ($attempt/120)"
+              sleep 60
+            done
+            echo "$workflow did not finish for $GITHUB_SHA in time" >&2
+            exit 1
+          done
 
       - name: Verify publish dependency order
         run: python3 scripts/arch103-publish-order.py --check
