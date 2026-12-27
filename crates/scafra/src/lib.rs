@@ -121,7 +121,8 @@ pub use scafra_macros::{
 };
 #[cfg(feature = "worker")]
 pub use scafra_macros::{circuit_breaker, concurrency, counted, fallback, retry, timed, Labels};
-#[cfg(feature = "jobs")]
+// Without the `jobs` feature these stop the build with a message that names
+// the feature, instead of an attribute the compiler cannot find.
 pub use scafra_macros::{job, scheduled};
 pub use tracing::{debug, error, info, trace, warn};
 

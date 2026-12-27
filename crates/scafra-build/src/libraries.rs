@@ -3,7 +3,10 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-/// Parts of Scafra without components.
+/// Parts of Scafra without components. A published package is not read, so a
+/// `scafra-*` package missing here is expected to export `__scafra_module`.
+/// The test `every_part_without_components_is_listed` keeps this in step with
+/// the crates of the workspace.
 const WITHOUT_COMPONENTS: &[&str] = &[
     "scafra-actuator",
     "scafra-bootui",
@@ -13,11 +16,17 @@ const WITHOUT_COMPONENTS: &[&str] = &[
     "scafra-core",
     "scafra-data",
     "scafra-dev",
+    "scafra-devui",
     "scafra-foundation",
+    "scafra-grpc-build",
+    "scafra-jobs",
     "scafra-macros",
     "scafra-openapi",
+    "scafra-plan",
     "scafra-scheduler",
     "scafra-security",
+    "scafra-telemetry",
+    "scafra-views",
     "scafra-web",
 ];
 
@@ -186,6 +195,41 @@ fn text_of(value: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A published `scafra-*` package is trusted to export components unless
+    /// it is listed, so every crate of the workspace without
+    /// `scafra::module!()` must be listed, and no listed crate may have one.
+    #[test]
+    fn every_part_without_components_is_listed() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("scafra-build lives in the crates directory");
+        let mut without = Vec::new();
+        for entry in fs::read_dir(crates).expect("the crates directory is readable") {
+            let directory = entry.expect("a crate directory is readable").path();
+            let Ok(manifest) = fs::read_to_string(directory.join("Cargo.toml")) else {
+                continue;
+            };
+            let name = manifest
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("name = "))
+                .map(|name| name.trim_matches('"').to_owned())
+                .expect("every crate has a name");
+            if !name.starts_with("scafra-") {
+                continue;
+            }
+            let source = fs::read_to_string(directory.join("src/lib.rs")).unwrap_or_default();
+            if !exports_components(&source) {
+                without.push(name);
+            }
+        }
+        without.sort();
+        assert!(
+            without.len() > 10,
+            "the workspace crates were not found: {without:?}"
+        );
+        assert_eq!(WITHOUT_COMPONENTS, without);
+    }
 
     #[test]
     fn libraries_are_found_in_every_form() {

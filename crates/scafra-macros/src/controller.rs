@@ -47,6 +47,10 @@ pub(crate) fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<
         quote! {}
     };
     let policy = arguments.policy.to_tokens();
+    let require_security = match &arguments.policy.secured {
+        Some((span, written)) => crate::route::require_security(*span, written),
+        None => quote!(),
+    };
     let prefix = &arguments.prefix;
     let version = arguments.version;
     let input = crate::parse::without_state_markers(&input);
@@ -54,6 +58,7 @@ pub(crate) fn expand_controller(attr: TokenStream, item: TokenStream) -> Result<
         ::scafra::__scafra_require_web! {
         #input
         #qualifiers
+        #require_security
 
         impl ::scafra::web::ControllerPrefix for #ident {
             const PREFIX: &'static str = #prefix;
@@ -127,6 +132,8 @@ struct PolicyArgs {
     explicit_mode: Option<PolicyMode>,
     role_groups: Vec<Vec<LitStr>>,
     required_scopes: Vec<LitStr>,
+    /// The first option that needs a logged-in user, as it is written.
+    secured: Option<(proc_macro2::Span, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -139,6 +146,13 @@ enum PolicyMode {
 impl PolicyArgs {
     fn parse_entry(&mut self, input: ParseStream<'_>) -> Result<()> {
         let entry: Ident = input.parse()?;
+        if matches!(
+            entry.to_string().as_str(),
+            "authenticated" | "roles" | "scopes"
+        ) {
+            self.secured
+                .get_or_insert_with(|| (entry.span(), format!("#[controller(.., {entry})]")));
+        }
         match entry.to_string().as_str() {
             "public" => self.set_mode(PolicyMode::Public, &entry),
             "authenticated" => self.set_mode(PolicyMode::Protected, &entry),

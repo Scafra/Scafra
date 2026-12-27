@@ -90,6 +90,40 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
         }
     }
 
+    // `#[scafra::main]` reads `src/main/` itself; a syntax error there must
+    // name its line, not only the attribute. An attribute whose feature is
+    // off names the feature and the command that selects it.
+    for (fixture, location) in [
+        ("syntax_error", "src/main/broken.rs:5:5: expected `;`"),
+        ("unclosed_brace", "src/main/broken.rs:3:24: a bracket here"),
+        (
+            "roles_without_security",
+            "`#[roles]` needs a logged-in user and requires the `security` Cargo feature; `scafra add security` selects it\n --> src/main.rs:3:1",
+        ),
+        (
+            "roles_without_security",
+            "`#[controller(.., authenticated)]` needs a logged-in user and requires the `security` Cargo feature",
+        ),
+        (
+            "scheduled_without_jobs",
+            "`#[scheduled]` requires the `jobs` Cargo feature; `scafra add jobs` selects it\n --> src/main.rs:3:1",
+        ),
+    ] {
+        let manifest = fixture_root.join(fixture).join("Cargo.toml");
+        let output = Command::new("cargo")
+            .args(["check", "--offline", "--manifest-path"])
+            .arg(&manifest)
+            .env("CARGO_TARGET_DIR", &target.0)
+            .output()
+            .unwrap_or_else(|error| panic!("could not check {fixture} fixture: {error}"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success(),
+            "{fixture} fixture unexpectedly compiled"
+        );
+        assert!(stderr.contains(location), "{fixture} stderr:\n{stderr}");
+    }
+
     let manifest = fixture_root.join("async_owned_dependency/Cargo.toml");
     let output = Command::new("cargo")
         .args(["check", "--offline", "--manifest-path"])

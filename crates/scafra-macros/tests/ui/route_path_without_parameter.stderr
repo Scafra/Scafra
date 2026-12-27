@@ -1,0 +1,6 @@
+error: `Path` reads a parameter of the route path, but `/orders` has none; write it in braces, for example `"/orders/{id}"`
+         help: `scafra explain SCF0210` tells more
+ --> tests/ui/route_path_without_parameter.rs:6:26
+  |
+6 | async fn order(Path(id): Path<u64>) -> String {
+  |                          ^^^^^^^^^

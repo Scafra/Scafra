@@ -1,0 +1,6 @@
+error: `Json` reads the request body, so it must be the last argument of the route; move it after `Path`
+         help: `scafra explain SCF0210` tells more
+ --> tests/ui/route_body_before_path.rs:7:29
+  |
+7 | async fn change(Json(name): Json<String>, Path(id): Path<u64>) -> String {
+  |                             ^^^^^^^^^^^^

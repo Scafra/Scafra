@@ -9,7 +9,7 @@ use scafra_plan::GraphNodeKind;
 use syn::{Attribute, FnArg, Item, ItemFn, Type};
 
 use crate::{
-    discovery::collect_module_files,
+    discovery::{collect_module_files, collect_source_files},
     model::{GraphNode, NodeFlags, SourceFile},
     options::ComponentOptions,
     parser::{tuple_type, ParseContext, ParseOptions},
@@ -19,10 +19,21 @@ use crate::{
 /// The question to the compiler, beside the conditions in the source.
 pub(crate) const CONDITION: &str = "test";
 
-/// The source with the modules that are only compiled for tests.
+/// The source with the modules that are only compiled for tests. These are
+/// the same files the application is read from, `src/main/` included.
 pub(crate) fn files(root_file: &Path, manifest_dir: &Path) -> io::Result<Vec<SourceFile>> {
     let mut files = Vec::new();
     collect_module_files(root_file, manifest_dir, true, &mut files)?;
+    let source_root = manifest_dir.join("src/main");
+    if source_root.exists() {
+        collect_source_files(
+            &source_root,
+            &mut Vec::new(),
+            manifest_dir,
+            true,
+            &mut files,
+        )?;
+    }
     for file in &mut files {
         remove_condition(&mut file.syntax.attrs);
         show_tests(&mut file.syntax.items);
@@ -136,4 +147,57 @@ pub(crate) fn nodes(
         }
     }
     (nodes.into_values().collect(), errors)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    /// A test in a file below `src/main/`, which no `mod` line names, may
+    /// take a component too.
+    #[test]
+    fn tests_below_src_main_take_components() {
+        let root =
+            std::env::temp_dir().join(format!("scafra-test-arguments-{}", std::process::id()));
+        fs::create_dir_all(root.join("src/main/reports")).unwrap();
+        fs::write(
+            root.join("src/main.rs"),
+            "#[scafra::main]\nasync fn main() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/main/orders.rs"),
+            "pub struct OrderReport;\n\n#[cfg(test)]\nmod tests {\n    #[scafra::test]\n    async fn report(report: Arc<OrderReport>) {}\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/main/reports/mod.rs"),
+            "#[cfg(test)]\nmod checks;\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("src/main/reports/checks.rs"),
+            "#[scafra::test]\nasync fn check(report: Arc<super::super::orders::OrderReport>) {}\n",
+        )
+        .unwrap();
+
+        let files = files(&root.join("src/main.rs"), &root).unwrap();
+        let labels: Vec<_> = files
+            .iter()
+            .map(|file| file.source_label.as_str())
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "src/main.rs",
+                "src/main/orders.rs",
+                "src/main/reports/mod.rs",
+                "src/main/reports/checks.rs"
+            ]
+        );
+        assert!(exist(&files));
+        fs::remove_dir_all(root).unwrap();
+    }
 }

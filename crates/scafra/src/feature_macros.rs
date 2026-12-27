@@ -91,6 +91,25 @@ macro_rules! __scafra_require_jobs {
     };
 }
 
+#[cfg(feature = "security")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __scafra_require_security {
+    ($written:literal) => {};
+}
+#[cfg(not(feature = "security"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __scafra_require_security {
+    ($written:literal) => {
+        compile_error!(concat!(
+            "`",
+            $written,
+            "` needs a logged-in user and requires the `security` Cargo feature; `scafra add security` selects it"
+        ));
+    };
+}
+
 #[cfg(all(feature = "jobs", feature = "data"))]
 #[doc(hidden)]
 #[macro_export]
