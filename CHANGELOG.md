@@ -106,8 +106,6 @@ application, except as said under **Changed behaviour**.
   that 2.0.0 lacks, and 2.0.1 macros must keep working with it.
 - A missing `Serialize` on a route's return type still gives Axum's
   `Handler<_, _>` message; a macro cannot see it.
-- The CSP warning about an inline style when a note is added in fullstack is
-  not explained yet. The page works.
 
 ## 2.0.0
 
