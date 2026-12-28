@@ -94,9 +94,12 @@ pub(crate) fn expand_routes(
         let handler = format_ident!("__scafra_route_handler_{handler_index}");
         handler_index += 1;
         let all = std::iter::once(format_ident!("extension")).chain(names.clone());
-        let call = replaceable(
-            &quote!(extension.0.#method_ident(#(#names),*)),
-            &all.collect::<Vec<_>>(),
+        let call = crate::route::require_answer(
+            &replaceable(
+                &quote!(extension.0.#method_ident(#(#names),*)),
+                &all.collect::<Vec<_>>(),
+            ),
+            output,
         );
         handlers.push(quote! {
             #[allow(clippy::too_many_arguments)]
@@ -139,6 +142,11 @@ pub(crate) fn expand_routes(
             };
             let routing_function = route.method_ident();
             let path_literal = &route.path;
+            descriptions.push(crate::route::check_controller_path_parameters(
+                &prefix,
+                path_literal,
+                &types,
+            )?);
             let http_method_literal = route.method_literal();
             let authorization = quote! {
                 ::scafra::web::RouteAuthorizationMetadata {

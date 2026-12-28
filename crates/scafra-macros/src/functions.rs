@@ -202,7 +202,10 @@ pub(crate) fn expand_route(
             &input.sig,
         ));
     }
-    let call = replaceable(&quote!(#name(#(#names),*)), &names);
+    let call = crate::route::require_answer(
+        &replaceable(&quote!(#name(#(#names),*)), &names),
+        &input.sig.output,
+    );
     Ok(quote! {
         ::scafra::__scafra_require_web! {
         #[allow(clippy::too_many_arguments)]

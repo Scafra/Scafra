@@ -219,18 +219,34 @@ async fn show(orders: Arc<dyn Orders>, Path(id): Path<i64>) -> Result<Json<Order
 
 The path starts with `/`, a parameter is written as `{id}`, and the function is
 async. `Arc<T>`, `Settings<T>` and the other parts of Scafra are injected; all
-other arguments are read from the request.
+other arguments are read from the request. `Path<(A, B)>` takes one value for
+each parameter of the path, `{*rest}` too.
+
+The return type must be an answer: `String`, `Json<T>` with `T: Serialize`,
+`Result<T, E>` of answers, or another type with `IntoResponse`. Otherwise the
+compiler names the missing trait at the return type, for example ``the trait
+bound `Order: Serialize` is not satisfied``, and then says that the function is
+not a `Handler<_, _>`; the first message is the cause.
 
 ## SCF0211 A controller is not written correctly
 
 `#[controller("/orders")]` belongs on a struct, and `#[routes]` on its `impl`
-block. Handlers are async and take `&self` first.
+block. Handlers are async and take `&self` first. `Path<(A, B)>` takes one
+value for each parameter of the controller path and of the route path; the
+build stops when it has fewer. A router that nests the controller under a path
+with parameters adds them, so more values are left to the request.
 
 ## SCF0212 The access to a route is not written correctly
 
 `#[public]` and `#[authenticated]` take no arguments. `#[roles("admin",
 "clerk")]` lets in callers with one of the roles, and `#[scopes("orders:read")]`
 callers with all scopes. A route cannot be public and ask for a role.
+
+`#[authenticated]`, `#[roles]` and `#[scopes]` need the `security` Cargo
+feature; `scafra add security` selects it. Without it the build stops at such
+an attribute of a route with ``no `security` in the root`` and a note that the
+item is gated behind the `security` feature. On a controller, the application
+refuses to start when one of its routes is not `#[public]`.
 
 ## SCF0213 An option of a route is not written correctly
 

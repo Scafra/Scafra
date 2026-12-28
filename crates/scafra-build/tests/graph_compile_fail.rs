@@ -92,13 +92,24 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
 
     // `#[scafra::main]` reads `src/main/` itself; a syntax error there must
     // name its line, not only the attribute. An attribute whose feature is
-    // off names the feature and the command that selects it.
-    for (fixture, location) in [
-        ("syntax_error", "src/main/broken.rs:5:5: expected `;`"),
-        ("unclosed_brace", "src/main/broken.rs:3:24: a bracket here"),
+    // off names the feature and the command that selects it; a route that
+    // needs a logged-in user stops at its attribute when `security` is off,
+    // in words that `scafra` 2.0.0 can give too.
+    for (fixture, locations) in [
+        ("syntax_error", &["src/main/broken.rs:5:5: expected `;`"][..]),
+        ("unclosed_brace", &["src/main/broken.rs:3:24: a bracket here"]),
         (
             "scheduled_without_jobs",
-            "`#[scheduled]` requires the `jobs` Cargo feature; `scafra add jobs` selects it\n --> src/main.rs:3:1",
+            &["`#[scheduled]` requires the `jobs` Cargo feature; `scafra add jobs` selects it\n --> src/main.rs:3:1"],
+        ),
+        (
+            "roles_without_security",
+            &[
+                "--> src/main.rs:4:3",
+                "--> src/main.rs:15:7",
+                "no `security` in the root",
+                "the item is gated behind the `security` feature",
+            ],
         ),
     ] {
         let manifest = fixture_root.join(fixture).join("Cargo.toml");
@@ -115,7 +126,16 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
         );
         // Windows names files with `\`; the locations above are written with `/`.
         let portable = stderr.replace('\\', "/");
-        assert!(portable.contains(location), "{fixture} stderr:\n{stderr}");
+        for location in locations {
+            assert!(portable.contains(location), "{fixture} stderr:\n{stderr}");
+        }
+        if fixture == "roles_without_security" {
+            // A controller whose routes are all public starts without it.
+            assert!(
+                !portable.contains("--> src/main.rs:23:"),
+                "{fixture} stopped at a controller that starts:\n{stderr}"
+            );
+        }
     }
 
     let manifest = fixture_root.join("async_owned_dependency/Cargo.toml");
