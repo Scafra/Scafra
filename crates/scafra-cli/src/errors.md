@@ -242,6 +242,12 @@ with parameters adds them, so more values are left to the request.
 "clerk")]` lets in callers with one of the roles, and `#[scopes("orders:read")]`
 callers with all scopes. A route cannot be public and ask for a role.
 
+`#[authenticated]`, `#[roles]` and `#[scopes]` need the `security` Cargo
+feature; `scafra add security` selects it. Without it the build stops at such
+an attribute of a route with ``no `security` in the root`` and a note that the
+item is gated behind the `security` feature. On a controller, the application
+refuses to start when one of its routes is not `#[public]`.
+
 ## SCF0213 An option of a route is not written correctly
 
 `#[version(1, 2)]` takes whole numbers from 1. `#[limits(body = "2GB", timeout =

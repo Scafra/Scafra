@@ -556,16 +556,22 @@ pub(crate) fn describe(
     }
 }
 
-/// Would be a compile error naming `written` unless the application has the
-/// `security` feature of `scafra`, through `scafra::__scafra_require_security!`.
+/// A compile error at `span` unless the application has the `security`
+/// feature of `scafra`; the router would refuse to start without it.
 ///
-/// Not emitted yet: the crates of 2.0.0 ask for `scafra-macros` with `^2.0.0`,
-/// so an application that keeps `scafra = "=2.0.0"` gets these macros with a
-/// `scafra` that has no such macro, and every protected route would stop
-/// building. Without the feature the application still refuses to start.
-pub(crate) fn require_security(span: Span, written: &str) -> TokenStream {
-    let _ = (span, LitStr::new(written, span));
-    TokenStream::new()
+/// `scafra::__scafra_require_security!` would say it in words, but it is new
+/// in 2.0.1, and the crates of 2.0.0 ask for `scafra-macros` with `^2.0.0`:
+/// an application that keeps `scafra = "=2.0.0"` gets these macros with a
+/// `scafra` that has no such macro. The module `scafra::security` exists
+/// exactly when the feature is selected, since 2.0.0, so its import is the
+/// check. The compiler says that the module is behind the `security` feature.
+pub(crate) fn require_security(span: Span) -> TokenStream {
+    quote_spanned! {span=>
+        const _: () = {
+            #[allow(unused_imports)]
+            use ::scafra::security as _;
+        };
+    }
 }
 
 /// Extractors that read the request body. Axum lets only the last argument
@@ -795,8 +801,8 @@ pub(crate) struct RoutePolicyArgs {
     explicit_mode: Option<RoutePolicyMode>,
     role_groups: Vec<Vec<LitStr>>,
     required_scopes: Vec<LitStr>,
-    /// The first attribute that needs a logged-in user, as it is written.
-    secured: Option<(Span, String)>,
+    /// The name of the first attribute that needs a logged-in user.
+    secured: Option<Span>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -846,14 +852,14 @@ fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
                 ));
             }
             policy.set_mode(RoutePolicyMode::Protected, attribute)?;
-            policy.secure(attribute, "authenticated");
+            policy.secure(attribute);
         } else if is(attribute, "roles") {
-            policy.secure(attribute, "roles");
+            policy.secure(attribute);
             policy
                 .role_groups
                 .push(attribute.parse_args::<RoleNames>()?.0);
         } else if is(attribute, "scopes") {
-            policy.secure(attribute, "scopes");
+            policy.secure(attribute);
             policy
                 .required_scopes
                 .extend(attribute.parse_args::<RoleNames>()?.0);
@@ -864,9 +870,8 @@ fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
 }
 
 impl RoutePolicyArgs {
-    fn secure(&mut self, attribute: &Attribute, name: &str) {
-        self.secured
-            .get_or_insert_with(|| (attribute.span(), format!("#[{name}]")));
+    fn secure(&mut self, attribute: &Attribute) {
+        self.secured.get_or_insert_with(|| attribute.path().span());
     }
 
     /// Stops the build when the route needs a logged-in user and the
@@ -874,7 +879,7 @@ impl RoutePolicyArgs {
     /// start otherwise.
     pub(crate) fn require_security(&self) -> TokenStream {
         match &self.secured {
-            Some((span, written)) => require_security(*span, written),
+            Some(span) => require_security(*span),
             None => quote!(),
         }
     }
