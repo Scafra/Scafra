@@ -422,6 +422,92 @@ fn adding_the_actuator_to_a_service_removes_its_generated_health_route() {
     );
 }
 
+/// The application of a new extension has `mod tests { ... }` in main.rs, so
+/// the test of `scafra add test` goes in a file of another name (#46).
+#[test]
+fn the_test_of_scafra_add_test_does_not_make_a_second_module_tests() {
+    let workspace = TestWorkspace::new("second-tests");
+    let extension = workspace.root.join("extension");
+    run_cli(&["new", extension.to_str().unwrap(), "--kind", "extension"]);
+    let application = extension.join("example");
+    let added = cli_output(&application, &["add", "test"]);
+    assert_success("scafra add", &["add", "test"], &added);
+    let main = fs::read_to_string(application.join("src/main.rs")).unwrap();
+    let modules = main
+        .lines()
+        .filter(|line| line.trim_start().starts_with("mod tests"))
+        .count();
+    assert_eq!(modules, 1, "{main}");
+    assert!(
+        main.contains("#[cfg(test)]\nmod not_found_test;\n"),
+        "{main}"
+    );
+    assert!(application.join("src/not_found_test.rs").is_file());
+    assert!(!application.join("src/tests.rs").exists());
+
+    // Without a module `tests`, it is src/tests.rs as before.
+    let web = workspace.root.join("web");
+    run_cli(&["new", web.to_str().unwrap(), "--kind", "web"]);
+    assert_success(
+        "scafra add",
+        &["add", "test"],
+        &cli_output(&web, &["add", "test"]),
+    );
+    assert!(web.join("src/tests.rs").is_file());
+    assert!(fs::read_to_string(web.join("src/main.rs"))
+        .unwrap()
+        .contains("#[cfg(test)]\nmod tests;\n"));
+}
+
+/// The library of an extension has no src/main.rs for an example. `scafra
+/// add` says where to run it, and changes no file (#47).
+#[test]
+fn a_part_with_an_example_is_refused_in_a_library_before_anything_changes() {
+    let workspace = TestWorkspace::new("library-examples");
+    let extension = workspace.root.join("extension");
+    run_cli(&["new", extension.to_str().unwrap(), "--kind", "extension"]);
+    let before = files_in(&extension);
+    for parts in [
+        &["flags"][..],
+        &["graphql"],
+        &["languages"],
+        &["mcp"],
+        &["ai"],
+        &["test"],
+        // The first part alone would work; nothing is written for it either.
+        &["cache", "flags"],
+    ] {
+        let arguments = [&["add"][..], parts].concat();
+        let added = cli_output(&extension, &arguments);
+        assert!(!added.status.success(), "{parts:?}");
+        let error = text(&added.stderr);
+        assert!(
+            error.contains("run it in example/") && error.contains("nothing was changed"),
+            "{parts:?}: {error}"
+        );
+        assert!(files_in(&extension) == before, "{parts:?} changed a file");
+    }
+}
+
+/// Every file below the folder, with its content.
+fn files_in(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let content = fs::read(&path).unwrap();
+                files.push((path, content));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
 /// When the root does not have `scafra`, nothing is written.
 #[test]
 fn a_part_is_not_added_when_the_root_of_the_workspace_lacks_scafra() {
