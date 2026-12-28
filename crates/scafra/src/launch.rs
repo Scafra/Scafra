@@ -269,16 +269,26 @@ fn is_help(argument: &str) -> bool {
 }
 
 /// What `<program> --help` prints: the commands and how settings are written.
-/// `None` when `argument` asks for something else, or when `mode` is `none`,
-/// which leaves every argument, also `--help`, to the application.
+/// `arguments` are those after the name of the program, without settings.
+/// A command followed by `--help` or `-h`, such as `migrate --help`, gets the
+/// help too instead of being run. `None` when the arguments ask for something
+/// else, or when `mode` is `none`, which leaves every argument, also
+/// `--help`, to the application.
 #[cfg(any(test, feature = "web"))]
 fn help(
-    argument: &str,
+    arguments: &[String],
     program: &str,
     commands: &[&str],
     mode: scafra_config::UnknownCommands,
 ) -> Option<String> {
-    if !is_help(argument) || mode == scafra_config::UnknownCommands::None {
+    let asks = match arguments {
+        [first, ..] if is_help(first) => true,
+        [command, rest @ ..] if commands.contains(&command.as_str()) => rest
+            .iter()
+            .any(|argument| matches!(argument.as_str(), "--help" | "-h")),
+        _ => false,
+    };
+    if !asks || mode == scafra_config::UnknownCommands::None {
         return None;
     }
     let mut text = format!(
@@ -352,8 +362,9 @@ fn unknown_command(
 /// (`typos`, `all` or `none`). A configuration that cannot be read keeps the
 /// default, and is reported after this.
 ///
-/// `--help`, `-h` and `help` print the commands and how settings are written,
-/// and end the process with 0, unless the mode is `none`.
+/// `--help`, `-h` and `help`, also after a command such as `migrate`, print
+/// the commands and how settings are written, and end the process with 0,
+/// unless the mode is `none`.
 #[cfg(feature = "web")]
 fn reject_unknown_command(context: &GraphContext) {
     let Some(command) = arguments().get(1) else {
@@ -370,7 +381,7 @@ fn reject_unknown_command(context: &GraphContext) {
             || "<program>".to_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-    if let Some(text) = help(command, &program, &commands(), mode) {
+    if let Some(text) = help(&arguments()[1..], &program, &commands(), mode) {
         println!("{text}");
         exit(0);
     }
@@ -797,6 +808,10 @@ async fn stop_requested() {
 #[cfg(test)]
 mod tests {
     use super::{commands, help, unknown_command};
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| (*word).to_owned()).collect()
+    }
     use scafra_config::UnknownCommands;
 
     #[test]
@@ -855,7 +870,7 @@ mod tests {
         let commands = ["migrate", "scafra:describe", "scafra:migrate"];
         for argument in ["--help", "-h", "help"] {
             for mode in [UnknownCommands::Typos, UnknownCommands::All] {
-                let text = help(argument, "shop", &commands, mode).expect(argument);
+                let text = help(&words(&[argument]), "shop", &commands, mode).expect(argument);
                 assert!(text.starts_with("Usage: shop [COMMAND]"), "{text}");
                 assert!(text.contains("starts the server"), "{text}");
                 assert!(
@@ -869,12 +884,17 @@ mod tests {
             }
             // The application reads its own arguments, and so its own help.
             assert_eq!(
-                help(argument, "shop", &commands, UnknownCommands::None),
+                help(
+                    &words(&[argument]),
+                    "shop",
+                    &commands,
+                    UnknownCommands::None
+                ),
                 None
             );
         }
         let text = help(
-            "--help",
+            &words(&["--help"]),
             "shop",
             &["scafra:describe"],
             UnknownCommands::Typos,
@@ -883,9 +903,50 @@ mod tests {
         assert!(!text.contains("Commands:"), "{text}");
         for argument in ["--helps", "helpme", "--json", "migrate", "Help"] {
             assert_eq!(
-                help(argument, "shop", &commands, UnknownCommands::Typos),
+                help(
+                    &words(&[argument]),
+                    "shop",
+                    &commands,
+                    UnknownCommands::Typos
+                ),
                 None,
                 "{argument}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_command_followed_by_help_shows_the_help_instead_of_running() {
+        let commands = ["migrate", "scafra:describe", "scafra:migrate"];
+        for arguments in [
+            &["migrate", "--help"][..],
+            &["migrate", "-h"],
+            &["migrate", "--force", "--help"],
+        ] {
+            for mode in [UnknownCommands::Typos, UnknownCommands::All] {
+                let text = help(&words(arguments), "shop", &commands, mode)
+                    .unwrap_or_else(|| panic!("{arguments:?}"));
+                assert!(
+                    text.contains("  migrate   Runs the database migrations"),
+                    "{text}"
+                );
+            }
+            assert_eq!(
+                help(&words(arguments), "shop", &commands, UnknownCommands::None),
+                None,
+                "{arguments:?}"
+            );
+        }
+        // Only a command of the program, and only the options for help.
+        for arguments in [
+            &["import", "--help"][..],
+            &["migrate", "help"],
+            &["migrate"],
+        ] {
+            assert_eq!(
+                help(&words(arguments), "shop", &commands, UnknownCommands::Typos),
+                None,
+                "{arguments:?}"
             );
         }
     }
