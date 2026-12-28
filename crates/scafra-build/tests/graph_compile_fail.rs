@@ -58,7 +58,7 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
     for (fixture, expected, source) in fixtures {
         let manifest = fixture_root.join(fixture).join("Cargo.toml");
         let output = Command::new("cargo")
-            .args(["check", "--offline", "--manifest-path"])
+            .args(["check", "--offline", "--color", "never", "--manifest-path"])
             .arg(&manifest)
             .env("CARGO_TARGET_DIR", &target.0)
             .output()
@@ -103,7 +103,7 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
     ] {
         let manifest = fixture_root.join(fixture).join("Cargo.toml");
         let output = Command::new("cargo")
-            .args(["check", "--offline", "--manifest-path"])
+            .args(["check", "--offline", "--color", "never", "--manifest-path"])
             .arg(&manifest)
             .env("CARGO_TARGET_DIR", &target.0)
             .output()
@@ -118,7 +118,7 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
 
     let manifest = fixture_root.join("async_owned_dependency/Cargo.toml");
     let output = Command::new("cargo")
-        .args(["check", "--offline", "--manifest-path"])
+        .args(["check", "--offline", "--color", "never", "--manifest-path"])
         .arg(&manifest)
         .env("CARGO_TARGET_DIR", &target.0)
         .output()
@@ -143,7 +143,7 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
 
     let manifest = fixture_root.join("async_missing_shutdown/Cargo.toml");
     let output = Command::new("cargo")
-        .args(["check", "--offline", "--manifest-path"])
+        .args(["check", "--offline", "--color", "never", "--manifest-path"])
         .arg(&manifest)
         .env("CARGO_TARGET_DIR", &target.0)
         .output()
@@ -168,7 +168,7 @@ fn types_are_told_apart_by_their_full_path() {
     let target = TemporaryTarget(target);
     for fixture in ["same_name", "foreign_output"] {
         let output = Command::new("cargo")
-            .args(["check", "--offline", "--manifest-path"])
+            .args(["check", "--offline", "--color", "never", "--manifest-path"])
             .arg(
                 Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("tests/fixtures")
@@ -195,7 +195,14 @@ fn a_test_replacement_of_the_wrong_type_does_not_compile() {
     fs::create_dir_all(&target).expect("temporary cargo target should be creatable");
     let target = TemporaryTarget(target);
     let output = Command::new("cargo")
-        .args(["check", "--tests", "--offline", "--manifest-path"])
+        .args([
+            "check",
+            "--tests",
+            "--offline",
+            "--color",
+            "never",
+            "--manifest-path",
+        ])
         .arg(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/wrong_replacement/Cargo.toml"),
