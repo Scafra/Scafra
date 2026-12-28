@@ -579,10 +579,14 @@ impl GreetingController {
     ]);
 }
 
-fn add_service_files(files: &mut Vec<(&'static str, String)>) {
-    files.push((
-        "src/main/controllers/health_controller.rs",
-        r#"use scafra::prelude::*;
+/// The route `/health` of `scafra new --kind service`.
+pub(crate) const HEALTH_CONTROLLER_PATH: &str = "src/main/controllers/health_controller.rs";
+
+/// What `scafra new --kind service` writes, the same since 2.0.0.
+/// `scafra add actuator` removes it when it is unchanged: `scafra-actuator`
+/// has a `/health` of its own. Keep the text of older versions when this
+/// changes.
+pub(crate) const HEALTH_CONTROLLER: &str = r#"use scafra::prelude::*;
 
 #[controller("/")]
 pub struct HealthController;
@@ -594,9 +598,10 @@ impl HealthController {
         "ok"
     }
 }
-"#
-        .to_owned(),
-    ));
+"#;
+
+fn add_service_files(files: &mut Vec<(&'static str, String)>) {
+    files.push((HEALTH_CONTROLLER_PATH, HEALTH_CONTROLLER.to_owned()));
 }
 
 fn add_monolith_files(files: &mut Vec<(&'static str, String)>, has_openapi: bool) {

@@ -108,6 +108,12 @@ the same path. Change one of them, or give them `#[version(1)]` and
 Routes with different methods, such as `GET /orders/{id}` and
 `DELETE /orders/{order}`, must use one name for the same part of the address.
 
+When one of them is `scafra-actuator`, it has the path for an endpoint in
+`actuator.endpoints`, such as `/health`. Remove your own route, leave the
+endpoint out of `actuator.endpoints`, or serve them on `actuator.port`.
+`scafra new --kind service` wrote `src/main/controllers/health_controller.rs`;
+`scafra add actuator` removes it when it is unchanged.
+
 ## SCF0130 The inside of another module is used
 
 A module with `scafra::boundary!()` shares what it declares or re-exports

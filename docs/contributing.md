@@ -43,6 +43,11 @@ For CLI or generated-project changes, also run the relevant `scafra new`,
 path; `python3 scripts/check-packaged-templates.py /var/tmp/templates-NEW`
 builds and tests every `scafra new` kind and several `scafra add` parts against
 the packaged crates, as a user gets them from crates.io. It needs about 15 GB.
+It also builds, tests and starts one project of each kind with many parts, so
+the start needs Docker or Podman; `--checkout --case all-service` does that
+quicker with the crates by path. `each_part_can_be_added_to_each_kind` in
+`crates/scafra-cli/tests/generated_projects.rs` adds every part to every kind
+and runs `cargo metadata`, without a build.
 
 ## Contribution principles
 

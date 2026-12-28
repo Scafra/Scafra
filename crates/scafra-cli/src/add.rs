@@ -12,7 +12,7 @@ use clap::ValueEnum;
 use crate::{
     ci::{Ci, Database},
     project::Project,
-    templates::{HTMX, HTMX_LICENSE},
+    templates::{HEALTH_CONTROLLER, HEALTH_CONTROLLER_PATH, HTMX, HTMX_LICENSE},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -558,7 +558,7 @@ impl Part {
             Self::Test => Recipe {
                 example: Some((
                     "src/tests.rs",
-                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\").get(\"/no-such-page\").await.assert_status(404);\n}\n",
+                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\")\n        .get(\"/no-such-page\")\n        .await\n        .assert_status(404);\n}\n",
                 )),
                 next: "Run it: scafra test",
                 ..Recipe::default()
@@ -633,6 +633,9 @@ pub(crate) fn catalog(markdown: bool) -> String {
 }
 
 pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
+    // Before the first part is written, as a later one may need the root of
+    // the workspace.
+    project.check_workspace()?;
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     let parts = with_database(
         project.has_database(),
@@ -652,7 +655,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             }
         }
         if let Some(library) = recipe.library {
-            project.add_library(library);
+            project.add_library(library)?;
             if let Some(feature) = recipe.library_feature {
                 project.add_library_feature(library, feature)?;
             }
@@ -687,7 +690,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             Part::Sessions | Part::Oidc | Part::Ldap | Part::Saml | Part::Admin | Part::Passkeys
         ) {
             // They keep the login in a session.
-            project.add_library("scafra-session");
+            project.add_library("scafra-session")?;
             if project.has_database() {
                 // A login is then the same for all instances, and survives a restart.
                 project.add_library_feature("scafra-session", "database")?;
@@ -704,7 +707,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             part,
             Part::Messaging | Part::Kafka | Part::Nats | Part::Rabbitmq
         ) {
-            project.add_library("scafra-messaging");
+            project.add_library("scafra-messaging")?;
             if project.has_database() {
                 // A message is then saved with what it is about.
                 project.add_library_feature("scafra-messaging", "outbox")?;
@@ -732,7 +735,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
         if *part == Part::Notifications {
             // Mail, webhooks and live messages.
             for library in ["scafra-mail", "scafra-client", "scafra-channels"] {
-                project.add_library(library);
+                project.add_library(library)?;
             }
         }
         // Libraries that can work together do so when both are there.
@@ -750,6 +753,10 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             add_build_script(&mut project)?;
         }
         project.save_manifest()?;
+        // Only once the actuator is in Cargo.toml, so that /health stays.
+        if *part == Part::Actuator {
+            remove_generated_health_route(&project)?;
+        }
         add_settings(&project.configuration(), recipe.settings)?;
         if !recipe.development.is_empty() {
             add_development_settings(&project, recipe.development)?;
@@ -768,10 +775,32 @@ fn add_build_script(project: &mut Project) -> Result<()> {
     if path.exists() {
         return Ok(());
     }
-    project.add_build_support();
+    project.add_build_support()?;
     fs::write(&path, include_str!("../templates/crud/build.rs.txt"))
         .with_context(|| format!("could not write {}", path.display()))?;
     println!("build.rs: a new migration starts a new build");
+    Ok(())
+}
+
+/// `scafra-actuator` answers `GET /health`, and an application with two routes
+/// for it does not start. `scafra new --kind service` wrote one: it goes when
+/// it is as it was written, and otherwise the developer is told.
+fn remove_generated_health_route(project: &Project) -> Result<()> {
+    let path = project.root().join(HEALTH_CONTROLLER_PATH);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
+    // Git on Windows may have given it other line ends.
+    if text.replace("\r\n", "\n") == HEALTH_CONTROLLER {
+        fs::remove_file(&path).with_context(|| format!("could not remove {}", path.display()))?;
+        println!("{HEALTH_CONTROLLER_PATH}: removed, as `scafra-actuator` answers GET /health");
+    } else if text.contains("\"/health\"") {
+        println!(
+            "{HEALTH_CONTROLLER_PATH}: remove its route GET /health, which `scafra-actuator` answers now; the application does not start with both. Or leave `health` out of `actuator.endpoints`."
+        );
+    }
     Ok(())
 }
 
@@ -989,6 +1018,38 @@ mod tests {
             choose(false, &[Part::Mail], false, "").0.unwrap(),
             [Part::Mail]
         );
+    }
+
+    /// The CI that `scafra add github-actions` writes runs `cargo fmt --check`.
+    #[test]
+    fn the_examples_are_formatted() {
+        use std::process::{Command, Stdio};
+        for part in Part::value_variants() {
+            let Some((path, text)) = part.recipe().example else {
+                continue;
+            };
+            // `--check` succeeds with stdin even when it shows a change.
+            let mut rustfmt = Command::new("rustfmt")
+                .args(["--edition", "2021"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("rustfmt starts");
+            rustfmt
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            let output = rustfmt.wait_with_output().unwrap();
+            assert!(output.status.success(), "rustfmt failed for {path}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                text,
+                "{path} of `scafra add {}` is not formatted",
+                part.name()
+            );
+        }
     }
 
     #[test]
