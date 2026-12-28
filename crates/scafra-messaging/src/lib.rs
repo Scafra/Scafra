@@ -30,9 +30,15 @@
 //! - **Nothing is lost.** With the feature `outbox`, a message is a row in the
 //!   database until the broker has confirmed it. A function that takes messages
 //!   confirms one when it has returned `Ok`, and never before.
+//!   Without a broker, the broker in memory forgets its messages when the
+//!   process stops, so the row stays until every function in the process has
+//!   returned `Ok` or given the message up; the next start sends what is left.
+//!   Dead letters stay in memory too.
 //! - **A message can come twice**, when a process stops at the wrong moment.
 //!   `once` makes the function handle it once: the id of the message is saved in
 //!   the same transaction as what the function does.
+//!   Without a broker, a message that comes again after a restart comes to
+//!   every function, also to those that had finished it.
 //! - **Messages with the same key are handled in the order they came in**, also
 //!   with `concurrency`.
 //! - **A message that always fails does not stop the others.** After `retries`

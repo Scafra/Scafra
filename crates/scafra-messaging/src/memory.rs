@@ -12,7 +12,9 @@ use crate::{
 };
 
 /// Keeps messages in the process, for tests and for a start without a broker.
-/// They are gone when it stops.
+/// They are gone when it stops. With the outbox, a message stays in the
+/// database until every function with `#[on_message]` has handled it, and the
+/// next start sends it again.
 #[derive(Clone, Default)]
 pub struct MemoryBroker(Arc<Shared>);
 
