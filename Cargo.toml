@@ -62,7 +62,7 @@ members = [
 ]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Scafra/Scafra"
@@ -78,32 +78,32 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 serde_json = "1.0.157"
 toml = "0.9"
 clap = { version = "4.5", features = ["derive"] }
-scafra = { default-features = false, path = "crates/scafra", version = "2.0.0" }
-scafra-build = { path = "crates/scafra-build", version = "2.0.0" }
-scafra-bootui = { path = "crates/scafra-bootui", version = "2.0.0" }
-scafra-config = { default-features = false, path = "crates/scafra-config", version = "2.0.0" }
-scafra-channels = { path = "crates/scafra-channels", version = "2.0.0" }
-scafra-core = { path = "crates/scafra-core", version = "2.0.0" }
-scafra-data = { path = "crates/scafra-data", version = "2.0.0" }
-scafra-openapi = { path = "crates/scafra-openapi", version = "2.0.0" }
-scafra-jobs = { path = "crates/scafra-jobs", version = "2.0.0" }
-scafra-telemetry = { path = "crates/scafra-telemetry", version = "2.0.0" }
-scafra-devui = { path = "crates/scafra-devui", version = "2.0.0" }
-scafra-mcp = { path = "crates/scafra-mcp", version = "2.0.0" }
-scafra-client = { path = "crates/scafra-client", version = "2.0.0" }
-scafra-cache = { path = "crates/scafra-cache", version = "2.0.0" }
-scafra-messaging = { path = "crates/scafra-messaging", version = "2.0.0" }
-scafra-mail = { path = "crates/scafra-mail", version = "2.0.0" }
-scafra-dev = { path = "crates/scafra-dev", version = "2.0.0" }
-scafra-foundation = { path = "crates/scafra-foundation", version = "2.0.0" }
-scafra-macros = { path = "crates/scafra-macros", version = "2.0.0" }
-scafra-actuator = { path = "crates/scafra-actuator", version = "2.0.0" }
-scafra-scheduler = { path = "crates/scafra-scheduler", version = "2.0.0" }
-scafra-plan = { path = "crates/scafra-plan", version = "2.0.0" }
-scafra-session = { path = "crates/scafra-session", version = "2.0.0" }
-scafra-security = { default-features = false, path = "crates/scafra-security", version = "2.0.0" }
-scafra-views = { path = "crates/scafra-views", version = "2.0.0" }
-scafra-web = { default-features = false, path = "crates/scafra-web", version = "2.0.0" }
+scafra = { default-features = false, path = "crates/scafra", version = "2.0.1" }
+scafra-build = { path = "crates/scafra-build", version = "2.0.1" }
+scafra-bootui = { path = "crates/scafra-bootui", version = "2.0.1" }
+scafra-config = { default-features = false, path = "crates/scafra-config", version = "2.0.1" }
+scafra-channels = { path = "crates/scafra-channels", version = "2.0.1" }
+scafra-core = { path = "crates/scafra-core", version = "2.0.1" }
+scafra-data = { path = "crates/scafra-data", version = "2.0.1" }
+scafra-openapi = { path = "crates/scafra-openapi", version = "2.0.1" }
+scafra-jobs = { path = "crates/scafra-jobs", version = "2.0.1" }
+scafra-telemetry = { path = "crates/scafra-telemetry", version = "2.0.1" }
+scafra-devui = { path = "crates/scafra-devui", version = "2.0.1" }
+scafra-mcp = { path = "crates/scafra-mcp", version = "2.0.1" }
+scafra-client = { path = "crates/scafra-client", version = "2.0.1" }
+scafra-cache = { path = "crates/scafra-cache", version = "2.0.1" }
+scafra-messaging = { path = "crates/scafra-messaging", version = "2.0.1" }
+scafra-mail = { path = "crates/scafra-mail", version = "2.0.1" }
+scafra-dev = { path = "crates/scafra-dev", version = "2.0.1" }
+scafra-foundation = { path = "crates/scafra-foundation", version = "2.0.1" }
+scafra-macros = { path = "crates/scafra-macros", version = "2.0.1" }
+scafra-actuator = { path = "crates/scafra-actuator", version = "2.0.1" }
+scafra-scheduler = { path = "crates/scafra-scheduler", version = "2.0.1" }
+scafra-plan = { path = "crates/scafra-plan", version = "2.0.1" }
+scafra-session = { path = "crates/scafra-session", version = "2.0.1" }
+scafra-security = { default-features = false, path = "crates/scafra-security", version = "2.0.1" }
+scafra-views = { path = "crates/scafra-views", version = "2.0.1" }
+scafra-web = { default-features = false, path = "crates/scafra-web", version = "2.0.1" }
 http = "1"
 http-body = "1"
 http-body-util = "0.1"

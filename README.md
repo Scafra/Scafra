@@ -7,10 +7,10 @@ when the program is built: a missing component, an ambiguous one, a duplicate
 route or a misspelled qualifier stops the build with the file, the line and a
 suggestion.
 
-> **2.0.0** is the stable release: 51 crates on
+> **2.0** is the stable line, and 2.0.1 the newest release: 51 crates on
 > [crates.io](https://crates.io/crates/scafra) and the command `scafra` for
 > Linux, macOS and Windows at the
-> [GitHub release](https://github.com/Scafra/Scafra/releases/tag/v2.0.0). The
+> [GitHub releases](https://github.com/Scafra/Scafra/releases/latest). The
 > complete path from a route to PostgreSQL works and is tested. Read
 > [what is not there yet](#what-is-not-there-yet) too.
 
