@@ -21,6 +21,7 @@ With --checkout the command is built from the checkout and writes paths to its
 crates instead: quicker, but it cannot see what a package lacks.
 """
 import argparse
+import http.client
 import json
 import os
 from pathlib import Path
@@ -56,20 +57,21 @@ CASES = [
 # The parts that a project with a server can have together and still start
 # here. Left out, as they need what CI does not have: a server (redis, kafka,
 # nats, rabbitmq, ldap, saml, oidc), a key (ai), a secret store (vault, aws,
-# azure, google), or a collector (telemetry). graphql is left out as well: a
-# default feature of async-graphql needs a crate that the workspace does not
-# use, so the staged source does not have it. `each_part_can_be_added_to_each_kind`
+# azure, google), or a collector (telemetry). graphql and seaorm are left out
+# as well: default features of async-graphql and sea-orm need crates that the
+# workspace does not use (fast_chemail, bigdecimal), so the staged source does
+# not have them. `each_part_can_be_added_to_each_kind`
 # in crates/scafra-cli/tests/generated_projects.rs adds every part to every kind.
 SERVER_PARTS = [
     "sqlite", "openapi", "security", "actuator", "sessions", "views", "mail", "devui",
     "admin", "jobs", "batch", "flags", "chrono", "uuid", "client", "cache", "messaging",
-    "seaorm", "api-keys", "passkeys", "storage", "channels", "notifications", "languages",
+    "api-keys", "passkeys", "storage", "channels", "notifications", "languages",
     "mcp", "github-actions",
 ]
 # A program without a server.
 PROGRAM_PARTS = [
     "sqlite", "mail", "jobs", "batch", "flags", "chrono", "uuid", "client", "cache",
-    "messaging", "seaorm", "storage", "github-actions",
+    "messaging", "storage", "github-actions",
 ]
 # `proxy` answers every address that no route takes, so the test of the part
 # `test` and the tests of `fullstack`, which expect 404, fail with it on purpose.
@@ -310,7 +312,8 @@ def shown(sign, port, log):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as response:
             return response.status == 200
-    except (urllib.error.URLError, ConnectionError, TimeoutError):
+    # A server that is still starting may close the connection or answer half.
+    except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError):
         return False
 
 
