@@ -97,14 +97,6 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
         ("syntax_error", "src/main/broken.rs:5:5: expected `;`"),
         ("unclosed_brace", "src/main/broken.rs:3:24: a bracket here"),
         (
-            "roles_without_security",
-            "`#[roles]` needs a logged-in user and requires the `security` Cargo feature; `scafra add security` selects it\n --> src/main.rs:3:1",
-        ),
-        (
-            "roles_without_security",
-            "`#[controller(.., authenticated)]` needs a logged-in user and requires the `security` Cargo feature",
-        ),
-        (
             "scheduled_without_jobs",
             "`#[scheduled]` requires the `jobs` Cargo feature; `scafra add jobs` selects it\n --> src/main.rs:3:1",
         ),

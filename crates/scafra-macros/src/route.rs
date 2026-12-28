@@ -1,7 +1,7 @@
 //! Parts shared by controller routes and route functions.
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::{quote, quote_spanned};
+use quote::quote;
 use syn::{
     ext::IdentExt,
     parse::{Parse, ParseStream},
@@ -530,11 +530,16 @@ pub(crate) fn describe(
     }
 }
 
-/// A compile error naming `written` unless the application has the
-/// `security` feature of `scafra`.
+/// Would be a compile error naming `written` unless the application has the
+/// `security` feature of `scafra`, through `scafra::__scafra_require_security!`.
+///
+/// Not emitted yet: the crates of 2.0.0 ask for `scafra-macros` with `^2.0.0`,
+/// so an application that keeps `scafra = "=2.0.0"` gets these macros with a
+/// `scafra` that has no such macro, and every protected route would stop
+/// building. Without the feature the application still refuses to start.
 pub(crate) fn require_security(span: Span, written: &str) -> TokenStream {
-    let written = LitStr::new(written, span);
-    quote_spanned!(span=> ::scafra::__scafra_require_security!(#written);)
+    let _ = (span, LitStr::new(written, span));
+    TokenStream::new()
 }
 
 /// Extractors that read the request body. Axum lets only the last argument
