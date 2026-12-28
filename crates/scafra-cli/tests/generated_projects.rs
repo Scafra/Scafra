@@ -154,6 +154,254 @@ fn a_new_site_and_a_new_extension_pass_their_own_tests() {
     }
 }
 
+/// Every kind of `scafra new`.
+const KINDS: &[&str] = &[
+    "web",
+    "api",
+    "service",
+    "monolith",
+    "crud",
+    "fullstack",
+    "worker",
+    "cli",
+    "extension",
+];
+
+/// Each part of `scafra add` on each kind of `scafra new`, in a project of its
+/// own: Cargo must be able to read and resolve the manifest that the command
+/// leaves. Nothing is built, so it is quick; the job `packaged-templates`
+/// builds and starts one project of each kind with many parts.
+#[test]
+fn each_part_can_be_added_to_each_kind() {
+    let workspace = TestWorkspace::new("each-part");
+    let catalog = cli_output(&workspace.root, &["catalog"]);
+    assert_success("scafra catalog", &["catalog"], &catalog);
+    let parts = text(&catalog.stdout)
+        .lines()
+        .filter_map(|line| line.split_whitespace().next().map(str::to_owned))
+        .collect::<Vec<_>>();
+    assert!(parts.len() > 40, "{parts:?}");
+    let cases = KINDS
+        .iter()
+        .flat_map(|kind| parts.iter().map(move |part| (*kind, part.clone())))
+        .collect::<VecDeque<_>>();
+    let cases = std::sync::Mutex::new(cases);
+    let failures = std::sync::Mutex::new(Vec::new());
+    let workers = thread::available_parallelism().map_or(4, |count| count.get().min(8));
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                let Some((kind, part)) = cases.lock().unwrap().pop_front() else {
+                    break;
+                };
+                if let Err(failure) = add_part(&workspace.root, kind, &part) {
+                    failures.lock().unwrap().push(failure);
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    assert!(
+        failures.is_empty(),
+        "{} of {} additions failed:\n\n{}",
+        failures.len(),
+        KINDS.len() * parts.len(),
+        failures.join("\n\n")
+    );
+}
+
+/// `scafra new --kind <kind>` and `scafra add <part>`, with a database first
+/// when the part needs one, then `cargo metadata`.
+fn add_part(root: &Path, kind: &str, part: &str) -> Result<(), String> {
+    let folder = root.join(format!("{kind}-{part}"));
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let new = cli_output(&folder, &["new", "project", "--kind", kind]);
+    if !new.status.success() {
+        return Err(format!("{kind}: scafra new failed:\n{}", text(&new.stderr)));
+    }
+    // The library of an extension has no `src/main.rs` for an example; parts
+    // go in the application beside it, a member of its workspace.
+    let project = if kind == "extension" {
+        folder.join("project/example")
+    } else {
+        folder.join("project")
+    };
+    let mut added = cli_output(&project, &["add", part]);
+    if !added.status.success() && text(&added.stderr).contains("needs a database") {
+        added = cli_output(&project, &["add", "sqlite", part]);
+    }
+    if !added.status.success() {
+        return Err(format!(
+            "{kind} + {part}: scafra add failed:\n{}",
+            text(&added.stderr)
+        ));
+    }
+    cargo_metadata(&project).map_err(|error| format!("{kind} + {part}: {error}"))
+}
+
+/// `cargo metadata` fails when a dependency cannot be read or resolved, such
+/// as one inherited from a workspace that does not have it.
+fn cargo_metadata(project: &Path) -> Result<(), String> {
+    let metadata = |offline: bool| {
+        let mut command = Command::new("cargo");
+        command.args(["metadata", "--format-version", "1"]);
+        if offline {
+            command.arg("--offline");
+        }
+        command
+            .current_dir(project)
+            .output()
+            .map_err(|error| format!("could not start cargo metadata: {error}"))
+    };
+    let mut output = metadata(true)?;
+    // A crate that the workspace does not use, such as a default feature of
+    // `async-graphql`, may not have been downloaded yet.
+    if !output.status.success() && text(&output.stderr).contains("offline mode") {
+        output = metadata(false)?;
+    }
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "cargo metadata failed in {}:\n{}",
+        project.display(),
+        text(&output.stderr)
+    ))
+}
+
+fn cli_output(directory: &Path, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_scafra"))
+        .args(arguments)
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap_or_else(|error| panic!("could not start scafra CLI: {error}"))
+}
+
+/// `scafra add` in a member of a workspace that inherits `scafra` writes the
+/// new crates in `[workspace.dependencies]` of the root too, in a folder above
+/// or in the same manifest. What was there stays as it was (#31).
+#[test]
+fn a_part_added_in_a_workspace_is_written_in_its_root() {
+    let workspace = TestWorkspace::new("workspace-parts");
+    let crates = fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join(".."))
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+
+    // A module of the example with modules, whose root is two folders above.
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/multi-module");
+    let copy = workspace.root.join("multi-module");
+    copy_folder(&example, &copy);
+    let root = copy.join("Cargo.toml");
+    let original = fs::read_to_string(&root)
+        .unwrap()
+        .replace("../../crates", &crates);
+    fs::write(&root, &original).unwrap();
+    let module = copy.join("modules/customers");
+    for part in ["cache", "client", "mail", "sqlite", "views"] {
+        let added = cli_output(&module, &["add", part]);
+        assert_success("scafra add", &["add", part], &added);
+        cargo_metadata(&copy).unwrap_or_else(|error| panic!("after {part}: {error}"));
+    }
+    let written = fs::read_to_string(&root).unwrap();
+    assert!(
+        written.starts_with(&original),
+        "the root changed, not only grew:\n{written}"
+    );
+    for name in [
+        "scafra-cache",
+        "scafra-client",
+        "scafra-mail",
+        "scafra-views",
+    ] {
+        assert!(
+            written.contains(&format!("{name} = {{ path = \"{crates}/{name}\" }}")),
+            "{name} is not in the root:\n{written}"
+        );
+    }
+    // It was there already.
+    assert_eq!(written.matches("scafra-build =").count(), 1, "{written}");
+
+    // A new extension is its own root; its example is a member below it.
+    let extension = workspace.root.join("extension");
+    run_cli(&["new", extension.to_str().unwrap(), "--kind", "extension"]);
+    for (folder, part) in [
+        (extension.clone(), "cache"),
+        (extension.clone(), "sqlite"),
+        (extension.join("example"), "client"),
+        (extension.join("example"), "mail"),
+        (extension.join("example"), "cache"),
+    ] {
+        let added = cli_output(&folder, &["add", part]);
+        assert_success("scafra add", &["add", part], &added);
+        cargo_metadata(&extension).unwrap_or_else(|error| panic!("after {part}: {error}"));
+    }
+    let written = fs::read_to_string(extension.join("Cargo.toml")).unwrap();
+    for name in [
+        "scafra-cache",
+        "scafra-build",
+        "scafra-client",
+        "scafra-mail",
+    ] {
+        assert_eq!(
+            written.matches(&format!("\n{name} = {{ path =")).count(),
+            1,
+            "{written}"
+        );
+    }
+}
+
+/// When the root does not have `scafra`, nothing is written.
+#[test]
+fn a_part_is_not_added_when_the_root_of_the_workspace_lacks_scafra() {
+    let workspace = TestWorkspace::new("workspace-without-scafra");
+    let root = workspace.root.join("shop");
+    let member = root.join("member");
+    fs::create_dir_all(member.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nmembers = [\"member\"]\n",
+    )
+    .unwrap();
+    let manifest = "[package]\nname = \"member\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nscafra = { workspace = true }\n";
+    fs::write(member.join("Cargo.toml"), manifest).unwrap();
+    fs::write(member.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let added = cli_output(&member, &["add", "actuator", "cache"]);
+    assert!(!added.status.success());
+    let error = text(&added.stderr);
+    assert!(
+        error.contains("has no `scafra`") && error.contains("nothing was changed"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(member.join("Cargo.toml")).unwrap(),
+        manifest
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("Cargo.toml")).unwrap(),
+        "[workspace]\nmembers = [\"member\"]\n"
+    );
+    assert!(!member.join("application.yaml").exists());
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name == "target" {
+            continue;
+        }
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &to.join(name));
+        } else {
+            fs::copy(entry.path(), to.join(name)).unwrap();
+        }
+    }
+}
+
 #[test]
 fn cli_preserves_default_and_alias_and_normalizes_package_names() {
     let workspace = TestWorkspace::new("compatibility");

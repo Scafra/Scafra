@@ -81,8 +81,9 @@ pub(crate) fn client(
         }
         (Language::Rust, None) => {
             let mut project = Project::current()?;
+            project.check_workspace()?;
             prepare(&mut project, &api)?;
-            project.add_library("scafra-client");
+            project.add_library("scafra-client")?;
             generate::write(&project, name, &rust::client(&api, name))?;
             project.save_manifest()?;
             println!("Say where it is: clients.{name}.url in application.yaml");

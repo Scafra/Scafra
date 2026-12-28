@@ -14,6 +14,26 @@ use toml_edit::{Array, DocumentMut, InlineTable, Item, Value as TomlValue};
 pub(crate) struct Project {
     root: PathBuf,
     manifest: DocumentMut,
+    workspace: Workspace,
+}
+
+/// Where the dependency on `scafra` is written when it is `workspace = true`.
+/// The crates of Scafra that are added must then be in the same
+/// `[workspace.dependencies]`, or Cargo cannot read the manifest.
+#[derive(Clone)]
+enum Workspace {
+    /// `scafra` is not inherited from a workspace.
+    None,
+    /// The manifest of the project is the root of the workspace.
+    Own,
+    /// The root of the workspace is a manifest in a folder above.
+    Root {
+        path: PathBuf,
+        manifest: Box<DocumentMut>,
+        changed: bool,
+    },
+    /// Why the root cannot be changed. No crate of Scafra is added then.
+    Unusable(String),
 }
 
 impl Project {
@@ -39,10 +59,29 @@ impl Project {
         {
             bail!("{} has no dependency on `scafra`", path.display());
         }
+        // Only adding a crate of Scafra needs the root, so other commands
+        // work without one.
+        let workspace = if inherits_scafra(&manifest) {
+            workspace_root(root, &manifest)
+                .unwrap_or_else(|error| Workspace::Unusable(format!("{error:#}")))
+        } else {
+            Workspace::None
+        };
         Ok(Self {
             root: root.to_owned(),
             manifest,
+            workspace,
         })
+    }
+
+    /// Fails when a crate of Scafra could not be added, because the root of
+    /// the workspace that `scafra` comes from cannot be changed. Call it
+    /// before the first file is written.
+    pub(crate) fn check_workspace(&self) -> Result<()> {
+        match &self.workspace {
+            Workspace::Unusable(reason) => bail!("{reason}; nothing was changed"),
+            Workspace::None | Workspace::Own | Workspace::Root { .. } => Ok(()),
+        }
     }
 
     /// The version is `latest` when the workspace has it.
@@ -153,32 +192,38 @@ impl Project {
     }
 
     /// Makes `scafra_build` usable in `build.rs`.
-    pub(crate) fn add_build_support(&mut self) {
-        if self.depends_on("build-dependencies", "scafra-build") {
-            return;
-        }
-        let source = self.source_of("scafra-build");
-        self.table("build-dependencies")["scafra-build"] =
-            Item::Value(TomlValue::InlineTable(source));
+    pub(crate) fn add_build_support(&mut self) -> Result<()> {
+        self.add_sister("build-dependencies", "scafra-build")
     }
 
     /// Adds an extension of Scafra.
-    pub(crate) fn add_library(&mut self, name: &str) {
-        if self.depends_on("dependencies", name) {
-            return;
-        }
-        let source = self.source_of(name);
-        self.table("dependencies")[name] = Item::Value(TomlValue::InlineTable(source));
+    pub(crate) fn add_library(&mut self, name: &str) -> Result<()> {
+        self.add_sister("dependencies", name)
     }
 
-    /// Where another crate of Scafra comes from: the same place as `scafra`.
-    fn source_of(&self, name: &str) -> InlineTable {
-        let mut source = self.source();
-        if let Some(path) = source.get("path").and_then(TomlValue::as_str) {
-            let path = format!("{}/../{name}", path.trim_end_matches('/'));
-            source.insert("path", path.replace("/scafra/../", "/").into());
+    /// Adds another crate of Scafra, from the same place as `scafra`. In a
+    /// workspace that is `[workspace.dependencies]`: the crate is written
+    /// there too, unless it is there already.
+    fn add_sister(&mut self, table: &str, name: &str) -> Result<()> {
+        if self.depends_on(table, name) {
+            return Ok(());
         }
-        source
+        let source = match &mut self.workspace {
+            Workspace::None => sister(self.source(), name),
+            Workspace::Own => {
+                add_to_workspace(&mut self.manifest, name)?;
+                inherited()
+            }
+            Workspace::Root {
+                manifest, changed, ..
+            } => {
+                *changed |= add_to_workspace(manifest, name)?;
+                inherited()
+            }
+            Workspace::Unusable(reason) => bail!("{reason}"),
+        };
+        self.table(table)[name] = Item::Value(TomlValue::InlineTable(source));
+        Ok(())
     }
 
     pub(crate) fn has_library(&self, name: &str) -> bool {
@@ -198,25 +243,7 @@ impl Project {
 
     /// Where `scafra` comes from, for its sister crates.
     fn source(&self) -> InlineTable {
-        let mut source = InlineTable::new();
-        let dependency = &self.manifest["dependencies"]["scafra"];
-        if let Some(version) = dependency.as_str() {
-            source.insert("version", version.into());
-        }
-        for key in [
-            "path",
-            "version",
-            "git",
-            "branch",
-            "tag",
-            "rev",
-            "workspace",
-        ] {
-            if let Some(value) = dependency.get(key).and_then(Item::as_value) {
-                source.insert(key, value.clone());
-            }
-        }
-        source
+        source(&self.manifest["dependencies"]["scafra"])
     }
 
     /// Writes `mod name;` in `src/main.rs`, unless it is there.
@@ -294,7 +321,23 @@ impl Project {
         dependencies[name] = Item::Value(TomlValue::InlineTable(table));
     }
 
-    pub(crate) fn save_manifest(&self) -> Result<()> {
+    /// Writes the root of the workspace first: a crate there that no member
+    /// uses yet does no harm, while a member that inherits a missing crate
+    /// cannot be read by Cargo.
+    pub(crate) fn save_manifest(&mut self) -> Result<()> {
+        if let Workspace::Root {
+            path,
+            manifest,
+            changed,
+        } = &mut self.workspace
+        {
+            if *changed {
+                fs::write(&*path, manifest.to_string())
+                    .with_context(|| format!("could not write {}", path.display()))?;
+                println!("{}: [workspace.dependencies]", path.display());
+                *changed = false;
+            }
+        }
         fs::write(self.root.join("Cargo.toml"), self.manifest.to_string())
             .context("could not write Cargo.toml")
     }
@@ -317,6 +360,140 @@ impl Project {
     pub(crate) fn finds_modules(&self) -> bool {
         self.root.join("src/main").is_dir()
     }
+}
+
+/// Where a dependency comes from: without its features.
+fn source(dependency: &Item) -> InlineTable {
+    let mut source = InlineTable::new();
+    if let Some(version) = dependency.as_str() {
+        source.insert("version", version.into());
+    }
+    for key in [
+        "path",
+        "version",
+        "git",
+        "branch",
+        "tag",
+        "rev",
+        "workspace",
+    ] {
+        if let Some(value) = dependency.get(key).and_then(Item::as_value) {
+            source.insert(key, value.clone());
+        }
+    }
+    // The values keep the spaces of where they were written.
+    source.fmt();
+    source
+}
+
+/// Another crate of Scafra from the same place as `scafra`, which comes from
+/// `source`. A path leads to the folder beside it.
+fn sister(mut source: InlineTable, name: &str) -> InlineTable {
+    if let Some(path) = source.get("path").and_then(TomlValue::as_str) {
+        let path = format!("{}/../{name}", path.trim_end_matches('/'));
+        source.insert("path", path.replace("/scafra/../", "/").into());
+    }
+    source
+}
+
+/// `{ workspace = true }`
+fn inherited() -> InlineTable {
+    let mut source = InlineTable::new();
+    source.insert("workspace", true.into());
+    source
+}
+
+fn inherits_scafra(manifest: &DocumentMut) -> bool {
+    manifest["dependencies"]["scafra"]
+        .get("workspace")
+        .and_then(Item::as_bool)
+        == Some(true)
+}
+
+fn workspace_dependency<'a>(manifest: &'a DocumentMut, name: &str) -> Option<&'a Item> {
+    manifest.get("workspace")?.get("dependencies")?.get(name)
+}
+
+/// Writes the crate in `[workspace.dependencies]`, from the same place as
+/// `scafra` there. What is written there already stays. Returns whether the
+/// manifest changed.
+fn add_to_workspace(manifest: &mut DocumentMut, name: &str) -> Result<bool> {
+    if workspace_dependency(manifest, name).is_some() {
+        return Ok(false);
+    }
+    let scafra = workspace_dependency(manifest, "scafra")
+        .context("`scafra` is not in [workspace.dependencies]")?;
+    let source = sister(source(scafra), name);
+    let Some(dependencies) = manifest["workspace"]["dependencies"].as_table_like_mut() else {
+        bail!("[workspace.dependencies] has a form that is not supported");
+    };
+    dependencies.insert(name, Item::Value(TomlValue::InlineTable(source)));
+    Ok(true)
+}
+
+/// Finds the root of the workspace as Cargo does: the folder that
+/// `package.workspace` names, or else the nearest folder above with a
+/// `[workspace]`. Its `[workspace.dependencies]` must have `scafra`.
+fn workspace_root(root: &Path, manifest: &DocumentMut) -> Result<Workspace> {
+    let member = root.join("Cargo.toml");
+    let check = |manifest: &DocumentMut, path: &Path| -> Result<()> {
+        if workspace_dependency(manifest, "scafra").is_none() {
+            bail!(
+                "{} inherits `scafra` with `workspace = true`, but [workspace.dependencies] in {} has no `scafra`",
+                member.display(),
+                path.display()
+            );
+        }
+        Ok(())
+    };
+    if manifest.get("workspace").is_some() {
+        check(manifest, &member)?;
+        return Ok(Workspace::Own);
+    }
+    let start = crate::filesystem::canonical(root)
+        .with_context(|| format!("could not resolve {}", root.display()))?;
+    let explicit = manifest
+        .get("package")
+        .and_then(|package| package.get("workspace"))
+        .and_then(Item::as_str);
+    let folders: Vec<PathBuf> = match explicit {
+        Some(folder) => vec![start.join(folder)],
+        None => start.ancestors().skip(1).map(Path::to_owned).collect(),
+    };
+    for folder in folders {
+        let path = folder.join("Cargo.toml");
+        if !path.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&path)
+            .with_context(|| format!("could not read {}", path.display()))?;
+        let root_manifest = text
+            .parse::<DocumentMut>()
+            .with_context(|| format!("{} is not valid", path.display()))?;
+        if root_manifest.get("workspace").is_none() {
+            continue;
+        }
+        check(&root_manifest, &path)?;
+        let read_only = fs::metadata(&path)
+            .with_context(|| format!("could not read {}", path.display()))?
+            .permissions()
+            .readonly();
+        if read_only {
+            bail!(
+                "{} is the root of the workspace, and it cannot be written",
+                path.display()
+            );
+        }
+        return Ok(Workspace::Root {
+            path,
+            manifest: Box::new(root_manifest),
+            changed: false,
+        });
+    }
+    bail!(
+        "{} inherits `scafra` with `workspace = true`, but no folder above has a Cargo.toml with [workspace]",
+        member.display()
+    )
 }
 
 /// The name in `mod name;`.
@@ -372,4 +549,46 @@ pub(crate) fn run_program(arguments: &[&str]) -> Result<()> {
         std::process::exit(status.code().unwrap_or(1));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn added(root: &str, name: &str) -> String {
+        let mut manifest = root.parse::<DocumentMut>().unwrap();
+        assert!(add_to_workspace(&mut manifest, name).unwrap());
+        manifest.to_string()
+    }
+
+    #[test]
+    fn a_crate_in_the_workspace_comes_from_where_scafra_does() {
+        let root = "[workspace]\n\n[workspace.dependencies]\n# The framework.\nscafra = \"2.0.1\"\nserde = \"1\"\n";
+        assert_eq!(
+            added(root, "scafra-cache"),
+            format!("{root}scafra-cache = {{ version = \"2.0.1\" }}\n")
+        );
+        let root = "[workspace.dependencies]\nscafra = { git = \"https://example.com/scafra\", tag = \"v2.0.1\", features = [\"web\"] }\n";
+        assert_eq!(
+            added(root, "scafra-mail"),
+            format!(
+                "{root}scafra-mail = {{ git = \"https://example.com/scafra\", tag = \"v2.0.1\" }}\n"
+            )
+        );
+        let root = "[workspace.dependencies]\nscafra = { path = \"../scafra/crates/scafra\", version = \"2\" }\n";
+        assert_eq!(
+            added(root, "scafra-build"),
+            format!(
+                "{root}scafra-build = {{ path = \"../scafra/crates/scafra-build\", version = \"2\" }}\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_crate_in_the_workspace_already_stays_as_it_is() {
+        let root = "[workspace.dependencies]\nscafra = \"2.0.1\"\nscafra-cache = { version = \"2.0.0\" } # pinned\n";
+        let mut manifest = root.parse::<DocumentMut>().unwrap();
+        assert!(!add_to_workspace(&mut manifest, "scafra-cache").unwrap());
+        assert_eq!(manifest.to_string(), root);
+    }
 }

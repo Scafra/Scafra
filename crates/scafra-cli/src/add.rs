@@ -633,6 +633,9 @@ pub(crate) fn catalog(markdown: bool) -> String {
 }
 
 pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
+    // Before the first part is written, as a later one may need the root of
+    // the workspace.
+    project.check_workspace()?;
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     let parts = with_database(
         project.has_database(),
@@ -652,7 +655,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             }
         }
         if let Some(library) = recipe.library {
-            project.add_library(library);
+            project.add_library(library)?;
             if let Some(feature) = recipe.library_feature {
                 project.add_library_feature(library, feature)?;
             }
@@ -687,7 +690,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             Part::Sessions | Part::Oidc | Part::Ldap | Part::Saml | Part::Admin | Part::Passkeys
         ) {
             // They keep the login in a session.
-            project.add_library("scafra-session");
+            project.add_library("scafra-session")?;
             if project.has_database() {
                 // A login is then the same for all instances, and survives a restart.
                 project.add_library_feature("scafra-session", "database")?;
@@ -704,7 +707,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             part,
             Part::Messaging | Part::Kafka | Part::Nats | Part::Rabbitmq
         ) {
-            project.add_library("scafra-messaging");
+            project.add_library("scafra-messaging")?;
             if project.has_database() {
                 // A message is then saved with what it is about.
                 project.add_library_feature("scafra-messaging", "outbox")?;
@@ -732,7 +735,7 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
         if *part == Part::Notifications {
             // Mail, webhooks and live messages.
             for library in ["scafra-mail", "scafra-client", "scafra-channels"] {
-                project.add_library(library);
+                project.add_library(library)?;
             }
         }
         // Libraries that can work together do so when both are there.
@@ -768,7 +771,7 @@ fn add_build_script(project: &mut Project) -> Result<()> {
     if path.exists() {
         return Ok(());
     }
-    project.add_build_support();
+    project.add_build_support()?;
     fs::write(&path, include_str!("../templates/crud/build.rs.txt"))
         .with_context(|| format!("could not write {}", path.display()))?;
     println!("build.rs: a new migration starts a new build");
