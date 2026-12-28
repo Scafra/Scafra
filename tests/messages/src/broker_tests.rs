@@ -28,7 +28,12 @@ async fn the_example_works_with_a_real_server(app: TestApp) {
         last = order(&app, "pen", amount).await;
         order(&app, "ink", amount).await;
     }
-    eventually!(reserved(&app, last).await == 1 && seen(&app).await.counted == 12);
+    // Two handlers read the same orders, each at its own pace.
+    eventually!(
+        reserved(&app, last).await == 1
+            && seen(&app).await.counted == 12
+            && seen(&app).await.calls == 12
+    );
     let amounts = seen(&app).await.amounts;
     assert_eq!(amounts["pen"], [0, 1, 2, 3, 4, 5]);
     assert_eq!(amounts["ink"], [0, 1, 2, 3, 4, 5]);

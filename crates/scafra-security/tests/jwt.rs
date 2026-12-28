@@ -290,11 +290,12 @@ async fn a_token_that_begins_later_is_refused_however_the_time_is_written() {
 
 #[tokio::test]
 async fn a_remembered_token_ends_when_it_says_and_another_signature_does_not_pass() {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("a time")
-        .as_secs();
     for remember in [0, 1000] {
+        // Read for each round: the round before waits four seconds.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a time")
+            .as_secs();
         let jwt = JwtConfig {
             enabled: true,
             secret: Some(JWT_SECRET.to_owned()),
@@ -309,10 +310,7 @@ async fn a_remembered_token_ends_when_it_says_and_another_signature_does_not_pas
         };
         let resource = Router::new().route("/resource", get(|| async { "authorized" }));
         let router = layer(resource, config);
-        let good = token(
-            json!({"sub": "ada", "exp": now + 3 + 3 * remember.min(1) as u64}),
-            JWT_SECRET,
-        );
+        let good = token(json!({"sub": "ada", "exp": now + 3}), JWT_SECRET);
         for _ in 0..3 {
             assert_eq!(send(&router, Some(&good)).await.0, StatusCode::OK);
         }
