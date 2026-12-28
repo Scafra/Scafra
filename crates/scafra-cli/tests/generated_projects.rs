@@ -255,8 +255,10 @@ fn cargo_metadata(project: &Path) -> Result<(), String> {
     };
     let mut output = metadata(true)?;
     // A crate that the workspace does not use, such as a default feature of
-    // `async-graphql`, may not have been downloaded yet.
-    if !output.status.success() && text(&output.stderr).contains("offline mode") {
+    // `async-graphql`, or a crate for another platform, may not have been
+    // downloaded yet; Cargo words that differently from version to version.
+    // A manifest that Cargo cannot read fails online as well.
+    if !output.status.success() {
         output = metadata(false)?;
     }
     if output.status.success() {
