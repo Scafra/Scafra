@@ -83,7 +83,7 @@ pub struct Messages(pub(crate) Arc<State>);
 
 pub(crate) struct State {
     pub(crate) broker: Arc<dyn Broker>,
-    memory: Option<MemoryBroker>,
+    pub(crate) memory: Option<MemoryBroker>,
     connected: OnceCell<()>,
     pub(crate) settings: MessagingSettings,
     application: &'static str,
@@ -92,7 +92,7 @@ pub(crate) struct State {
     kept: Option<KeptMessages>,
     /// Topics that are there.
     topics: tokio::sync::Mutex<HashSet<String>>,
-    consumers: Mutex<Vec<Arc<Consumer>>>,
+    pub(crate) consumers: Mutex<Vec<Arc<Consumer>>>,
     problems: Mutex<Vec<String>>,
     running: Mutex<JoinSet<()>>,
     pub(crate) stopping: watch::Sender<bool>,
@@ -544,6 +544,14 @@ impl Messages {
                 .all(|consumer| consumer.running == 0)
     }
 
+    /// A group is done with a message, and has confirmed it.
+    #[cfg(feature = "outbox")]
+    pub(crate) async fn handled(&self, message: &Envelope, group: &str) {
+        if let (Some(_), Some(store)) = (&self.0.memory, &self.0.store) {
+            store.handled(&message.id, group).await;
+        }
+    }
+
     /// The headers of a message, for a dead letter.
     pub(crate) fn dead_letter(
         &self,
@@ -601,6 +609,13 @@ impl AsyncResource for Messages {
         {
             tracing::warn!("messages were still being handled, and will be delivered again");
             running.shutdown().await;
+        }
+        #[cfg(feature = "outbox")]
+        if let (Some(_), Some(store)) = (&self.0.memory, &self.0.store) {
+            let closed = tokio::time::timeout(Duration::from_secs(2), store.close()).await;
+            if !matches!(closed, Ok(Ok(()))) {
+                tracing::warn!("the outbox could not be tidied up; the next start sends again what was handled");
+            }
         }
         self.0.broker.close().await;
         Ok(())

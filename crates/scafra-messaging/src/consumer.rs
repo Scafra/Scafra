@@ -262,11 +262,15 @@ impl Consumer {
                 return;
             }
         }
-        if let Err(error) = receipt.confirm().await {
-            tracing::warn!(
+        match receipt.confirm().await {
+            #[cfg(feature = "outbox")]
+            Ok(()) => messages.handled(&message, &self.subscription.group).await,
+            #[cfg(not(feature = "outbox"))]
+            Ok(()) => {}
+            Err(error) => tracing::warn!(
                 consumer = self.name, message = %message.id, %error,
                 "a message was handled, but the broker does not know, and sends it again"
-            );
+            ),
         }
         self.update(|report| report.handled += 1);
     }

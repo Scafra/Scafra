@@ -1,10 +1,10 @@
 //! Messages in the database, and the task that sends them.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         atomic::{AtomicI64, AtomicU64, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     time::Duration,
 };
@@ -14,7 +14,10 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 use tracing::instrument::WithSubscriber;
 
-use crate::{messages::Messages, BrokerError, Envelope};
+use crate::{
+    messages::{lock, Messages},
+    BrokerError, Envelope,
+};
 
 /// The statements that make the tables for sending. `{bytes}` and `{text}`
 /// depend on the database.
@@ -44,9 +47,17 @@ pub const INBOX: &str = "create table if not exists scafra_inbox (
 
 /// A sender that disappears lets others take over after this time.
 const LEASE: i64 = 30_000;
+/// With the broker in memory, the lease is kept while messages are handled, so
+/// the next start after a crash should not wait long.
+const MEMORY_LEASE: i64 = 5_000;
 /// Shorter than the lease, so two instances never send at the same time.
 const LONGEST_SEND: Duration = Duration::from_secs(20);
 const BATCH: usize = 100;
+/// How often an instance that holds messages keeps the lease, well within it.
+const RENEW: Duration = Duration::from_secs(1);
+/// How many messages can be in the broker in memory before they are handled.
+/// Far below what it keeps, so it never drops one that is held.
+const HELD: usize = 1_000;
 
 #[derive(Clone)]
 pub(crate) struct Store(Arc<Shared>);
@@ -58,6 +69,10 @@ struct Shared {
     new: Notify,
     last_position: AtomicI64,
     waiting: Arc<AtomicU64>,
+    /// With the broker in memory: the messages that were given to it, and the
+    /// groups that have not handled each of them yet. The broker forgets them
+    /// when the process stops, so the rows stay until every group is done.
+    held: Mutex<HashMap<String, HashSet<String>>>,
 }
 
 impl Store {
@@ -84,6 +99,7 @@ impl Store {
             new: Notify::new(),
             last_position: AtomicI64::new(0),
             waiting,
+            held: Mutex::default(),
         })))
     }
 
@@ -186,7 +202,7 @@ impl Store {
 
     /// Takes the right to send, or keeps it. One instance sends at a time, so
     /// messages stay in order.
-    async fn claim(&self, clock: &Clock) -> Result<bool, DataError> {
+    async fn claim(&self, clock: &Clock, lease: i64) -> Result<bool, DataError> {
         let claim = || async {
             let now = clock.unix_millis();
             self.0
@@ -195,7 +211,7 @@ impl Store {
                     "update scafra_outbox_sender set locked_until = ?, locked_by = ? \
                      where name = 'outbox' and (locked_until <= ? or locked_by = ?)",
                 )
-                .bind(now + LEASE)
+                .bind(now + lease)
                 .bind(self.0.instance.as_str())
                 .bind(now)
                 .bind(self.0.instance.as_str())
@@ -231,16 +247,52 @@ impl Store {
         Ok(())
     }
 
-    async fn next(&self) -> Result<Vec<Envelope>, DataError> {
-        let rows = self
-            .0
-            .database
-            .statement(format!(
-                "select id, topic, message_key, headers, body from scafra_outbox \
-                 where refused is null order by position, id limit {BATCH}"
-            ))
-            .fetch_all()
-            .await?;
+    /// The oldest messages that are not held, at most `room`.
+    async fn next(&self, room: usize) -> Result<Vec<Envelope>, DataError> {
+        const COLUMNS: &str = "id, topic, message_key, headers, body";
+        let wanted = room.min(BATCH);
+        let held = self.held_ids();
+        let rows = if held.is_empty() {
+            self.0
+                .database
+                .statement(format!(
+                    "select {COLUMNS} from scafra_outbox \
+                     where refused is null order by position, id limit {wanted}"
+                ))
+                .fetch_all()
+                .await?
+        } else {
+            // The held ones are among the first, so they are skipped by id.
+            let first = self
+                .0
+                .database
+                .statement(format!(
+                    "select id from scafra_outbox where refused is null \
+                     order by position, id limit {}",
+                    held.len() + wanted
+                ))
+                .fetch_all()
+                .await?;
+            let mut ids = Vec::with_capacity(wanted);
+            for row in &first {
+                let id = row.text("id")?;
+                if ids.len() < wanted && !held.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let places = vec!["?"; ids.len()].join(", ");
+            let mut statement = self.0.database.statement(format!(
+                "select {COLUMNS} from scafra_outbox \
+                 where id in ({places}) order by position, id"
+            ));
+            for id in &ids {
+                statement = statement.bind(id.as_str());
+            }
+            statement.fetch_all().await?
+        };
         rows.iter()
             .map(|row| {
                 Ok(Envelope {
@@ -269,6 +321,91 @@ impl Store {
         }
         statement.execute().await?;
         Ok(())
+    }
+
+    fn held_ids(&self) -> HashSet<String> {
+        lock(&self.0.held).keys().cloned().collect()
+    }
+
+    fn held(&self) -> i64 {
+        i64::try_from(lock(&self.0.held).len()).unwrap_or(i64::MAX)
+    }
+
+    fn is_holding(&self) -> bool {
+        !lock(&self.0.held).is_empty()
+    }
+
+    /// How many more messages may be held.
+    fn room(&self) -> usize {
+        HELD.saturating_sub(lock(&self.0.held).len())
+    }
+
+    /// Keeps the row until each of the groups has handled the message. Is
+    /// called before the broker has it, so no answer comes before.
+    fn hold(&self, id: &str, groups: HashSet<String>) {
+        lock(&self.0.held).insert(id.to_owned(), groups);
+    }
+
+    /// The broker in memory does not have the message.
+    fn let_go(&self, id: &str) {
+        lock(&self.0.held).remove(id);
+    }
+
+    /// A group has handled a message that is held, or put it aside as a dead
+    /// letter. The row goes when the last one is done.
+    pub(crate) async fn handled(&self, id: &str, group: &str) {
+        let done = match lock(&self.0.held).get_mut(id) {
+            Some(groups) => {
+                groups.remove(group);
+                groups.is_empty()
+            }
+            None => false,
+        };
+        if !done {
+            return;
+        }
+        match self.remove(&[id]).await {
+            Ok(()) => {
+                let was_full = {
+                    let mut held = lock(&self.0.held);
+                    held.remove(id);
+                    held.len() + 1 >= HELD
+                };
+                if was_full {
+                    self.wake();
+                }
+            }
+            // The next round of the sender tries again.
+            Err(error) => {
+                tracing::warn!(message = id, %error, "a handled message stays in the outbox")
+            }
+        }
+    }
+
+    /// Removes the rows of the held messages that every group has handled.
+    async fn remove_handled(&self) -> Result<(), DataError> {
+        let done = lock(&self.0.held)
+            .iter()
+            .filter(|(_, groups)| groups.is_empty())
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for ids in done.chunks(BATCH) {
+            self.remove(&ids.iter().map(String::as_str).collect::<Vec<_>>())
+                .await?;
+            let mut held = lock(&self.0.held);
+            for id in ids {
+                held.remove(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// When the application stops: what was handled goes, and another instance
+    /// may send the rest at once.
+    pub(crate) async fn close(&self) -> Result<(), DataError> {
+        self.remove_handled().await?;
+        lock(&self.0.held).clear();
+        self.release().await
     }
 
     async fn refuse(&self, id: &str, reason: &str) -> Result<(), DataError> {
@@ -340,47 +477,116 @@ impl Messages {
                     tracing::warn!(%error, "old messages could not be forgotten");
                 }
             }
+            // Held messages keep the lease, also with a long `poll_ms`.
+            let pause = if store.is_holding() {
+                wait.min(RENEW)
+            } else {
+                wait
+            };
             tokio::select! {
                 // Not when the broker does not answer: a new message does not
                 // change that.
                 () = store.0.new.notified(), if wait == every => {}
-                () = tokio::time::sleep(wait) => {}
+                () = tokio::time::sleep(pause) => {}
                 () = self.stopped() => break,
             }
         }
-        // What the last requests saved. Another start sends the rest.
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.send_waiting(store)).await;
+        // What the last requests saved. Another start sends the rest. In
+        // memory, nobody would handle them any more.
+        if self.0.memory.is_none() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), self.send_waiting(store)).await;
+        }
     }
 
     async fn send_waiting(&self, store: &Store) -> Result<(), Problem> {
+        store.remove_handled().await?;
         // Nobody wants to see this question once a second.
         let quiet = tracing::subscriber::NoSubscriber::default();
-        while store.waiting().with_subscriber(quiet).await? > 0 {
-            if !store.claim(&self.0.clock).await? {
+        while store.waiting().with_subscriber(quiet).await? > store.held() {
+            if !store.claim(&self.0.clock, self.lease()).await? {
                 return Ok(());
             }
             let result = self.send_all(store).await;
-            store.release().await?;
-            result?;
+            if !store.is_holding() {
+                store.release().await?;
+            }
+            if !result? {
+                break;
+            }
+        }
+        // Held messages are handled in this process: another instance must not
+        // send them again while it is alive.
+        if store.is_holding() && !store.claim(&self.0.clock, self.lease()).await? {
+            tracing::warn!(
+                "another instance took over the outbox, and may send the messages that are handled here again"
+            );
         }
         Ok(())
     }
 
-    async fn send_all(&self, store: &Store) -> Result<(), Problem> {
+    fn lease(&self) -> i64 {
+        if self.0.memory.is_some() {
+            MEMORY_LEASE
+        } else {
+            LEASE
+        }
+    }
+
+    /// The groups in this process that get messages from the topic.
+    fn receivers(&self, topic: &str) -> HashSet<String> {
+        if !self.0.settings.consume {
+            return HashSet::new();
+        }
+        lock(&self.0.consumers)
+            .iter()
+            .filter(|consumer| consumer.is_on() && consumer.subscription.topic == topic)
+            .map(|consumer| consumer.subscription.group.clone())
+            .collect()
+    }
+
+    /// `true` when the broker took a message.
+    async fn send_all(&self, store: &Store) -> Result<bool, Problem> {
+        // The broker in memory forgets what it has when the process stops, so a
+        // row stays until the message is handled. Other brokers keep what they
+        // have confirmed.
+        let in_memory = self.0.memory.is_some();
+        let mut taken = false;
         loop {
-            let batch = store.next().await?;
-            if batch.is_empty() || !store.claim(&self.0.clock).await? {
-                return Ok(());
+            let room = if in_memory { store.room() } else { BATCH };
+            if room == 0 {
+                tracing::warn!(
+                    held = HELD,
+                    "messages wait in the outbox until the functions here have handled those before"
+                );
+                return Ok(taken);
             }
-            let results = tokio::time::timeout(LONGEST_SEND, self.deliver(&batch))
-                .await
-                .map_err(|_| BrokerError::unavailable("it took too long"))?;
+            let batch = store.next(room).await?;
+            if batch.is_empty() || !store.claim(&self.0.clock, self.lease()).await? {
+                return Ok(taken);
+            }
+            if in_memory {
+                for message in &batch {
+                    store.hold(&message.id, self.receivers(&message.topic));
+                }
+            }
+            let Ok(results) = tokio::time::timeout(LONGEST_SEND, self.deliver(&batch)).await else {
+                for message in batch.iter().filter(|_| in_memory) {
+                    store.let_go(&message.id);
+                }
+                return Err(BrokerError::unavailable("it took too long").into());
+            };
             let mut sent = HashSet::new();
             let mut problem = None;
             for (message, result) in batch.iter().zip(results) {
+                if result.is_err() && in_memory {
+                    store.let_go(&message.id);
+                }
                 match result {
                     Ok(()) => {
-                        sent.insert(message.id.as_str());
+                        taken = true;
+                        if !in_memory {
+                            sent.insert(message.id.as_str());
+                        }
                     }
                     Err(BrokerError::Refused(error)) => {
                         tracing::error!(
@@ -393,6 +599,8 @@ impl Messages {
                 }
             }
             store.remove(&sent.into_iter().collect::<Vec<_>>()).await?;
+            // Messages that nobody here receives.
+            store.remove_handled().await?;
             if let Some(error) = problem {
                 return Err(error.into());
             }
