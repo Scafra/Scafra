@@ -520,6 +520,31 @@ where
     .await
 }
 
+/// [`serve_application`] with the answer to connections over the limit, for
+/// every kind of router.
+#[doc(hidden)]
+pub async fn serve_application_with_overflow<F>(
+    address: SocketAddr,
+    policy: ShutdownPolicy,
+    options: crate::RouterOptions,
+    overflow: crate::OverflowOptions,
+    router: Option<ApplicationRouter>,
+    shutdown: F,
+    on_server_started: Box<dyn FnOnce() + Send>,
+) -> Result<ServerOutcome, ServerError>
+where
+    F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
+{
+    serve_on_with_overflow(
+        address,
+        (shutdown, Some(on_server_started)),
+        policy,
+        (options, Some(overflow)),
+        router,
+    )
+    .await
+}
+
 async fn shutdown_with_callback<F, C>(shutdown: F, callback: C) -> Result<ShutdownReason, WebError>
 where
     F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
@@ -563,6 +588,28 @@ async fn serve_on_with_signal<F>(
 where
     F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
 {
+    serve_on_with_overflow(
+        address,
+        (shutdown, on_server_started),
+        policy,
+        (options, None),
+        supplied_router,
+    )
+    .await
+}
+
+/// `overflow` applies to every router; without it a finalized router keeps
+/// its own and the others get the default.
+async fn serve_on_with_overflow<F>(
+    address: SocketAddr,
+    (shutdown, on_server_started): (F, Option<Box<dyn FnOnce() + Send>>),
+    policy: ShutdownPolicy,
+    (options, overflow): (crate::RouterOptions, Option<crate::OverflowOptions>),
+    supplied_router: Option<ApplicationRouter>,
+) -> Result<ServerOutcome, ServerError>
+where
+    F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
+{
     #[cfg(feature = "security")]
     options.security.validate().map_err(|reason| {
         ServerError::from(WebError::Server(std::io::Error::new(
@@ -575,6 +622,10 @@ where
         Some(ApplicationRouter::Finalized(router)) => router.connection.clone(),
         _ => options.connection.clone(),
     };
+    let overflow = overflow.unwrap_or(match &supplied_router {
+        Some(ApplicationRouter::Finalized(router)) => router.overflow,
+        _ => crate::OverflowOptions::default(),
+    });
     let router = match supplied_router {
         // Supplied routers may contain generated controllers registered through
         // their low-level adapters. Never assume the caller already installed
@@ -598,7 +649,7 @@ where
     }
     scafra_foundation::startup!(%address, "Scafra server started");
 
-    crate::connection::serve(listener, router, shutdown, policy, connection).await
+    crate::connection::serve(listener, router, shutdown, policy, connection, overflow).await
 }
 
 /// Serves a finalized router on an application-owned listener and shutdown future.
@@ -612,13 +663,14 @@ pub async fn serve_finalized_listener_with_shutdown<F>(
 where
     F: Future<Output = ShutdownReason> + Send + 'static,
 {
-    let connection = router.connection.clone();
+    let (connection, overflow) = (router.connection.clone(), router.overflow);
     crate::connection::serve(
         listener,
         router.into_router(),
         async move { Ok(shutdown.await) },
         policy,
         connection,
+        overflow,
     )
     .await
 }
@@ -633,7 +685,15 @@ pub(crate) async fn serve_listener<F>(
 where
     F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
 {
-    crate::connection::serve(listener, router, shutdown, policy, Default::default()).await
+    crate::connection::serve(
+        listener,
+        router,
+        shutdown,
+        policy,
+        Default::default(),
+        Default::default(),
+    )
+    .await
 }
 
 /// Resolves at Ctrl-C or SIGTERM.

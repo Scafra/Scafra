@@ -363,6 +363,7 @@ mod tests {
             },
             ShutdownPolicy::new(Duration::from_secs(5), true),
             connection,
+            Default::default(),
         ));
         let (protocol, answer) = ask(address, &first, "http/1.1").await.unwrap();
         assert_eq!(protocol, b"http/1.1");
@@ -386,6 +387,54 @@ mod tests {
         assert!(!answer.starts_with(b"HTTP"));
         ask(address, &second, "http/1.1").await.unwrap();
 
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_tls_connection_over_the_limit_is_closed_at_once() {
+        let directory =
+            std::env::temp_dir().join(format!("scafra-tls-overflow-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let options = TlsOptions {
+            certificate: directory.join("server.crt"),
+            key: directory.join("server.key"),
+            clients: None,
+            http3: None,
+            reload: Duration::from_secs(60),
+        };
+        let trusted = write(&options);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let connection = ConnectionOptions {
+            tls: Some(Tls::open(options).unwrap()),
+            max_connections: 1,
+            ..ConnectionOptions::default()
+        };
+        let server = tokio::spawn(serve(
+            listener,
+            Router::new().route("/", get(|| async { "safe" })),
+            async move {
+                let _ = stopped.await;
+                Ok(ShutdownReason::ApplicationRequest)
+            },
+            ShutdownPolicy::new(Duration::from_secs(5), true),
+            connection,
+            Default::default(),
+        ));
+        let occupied = TcpStream::connect(address).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        // No handshake is made for it: the client fails instead of waiting.
+        let refused = tokio::time::timeout(Duration::from_secs(1), ask(address, &trusted, "h2"))
+            .await
+            .expect("a TLS connection over the limit must not be left waiting");
+        assert!(refused.is_err());
+        drop(occupied);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (_, answer) = ask(address, &trusted, "http/1.1").await.unwrap();
+        assert!(answer.ends_with("safe"), "{answer}");
         stop.send(()).unwrap();
         server.await.unwrap().unwrap();
         std::fs::remove_dir_all(directory).unwrap();

@@ -73,7 +73,7 @@ pub use assets::{asset, content_type, AssetDirectory};
 pub use client::ClientCertificate;
 pub use client::{ClientIp, Network};
 pub use conditional::{Conditional, ConditionalAnswer, ETag, IfMatch};
-pub use connection::ConnectionOptions;
+pub use connection::{ConnectionOptions, OverflowOptions};
 #[cfg(feature = "openapi")]
 pub use docs::{describe_routes, describe_versions, Documentation};
 pub use errors::{AppError, AuthenticationChallenge, ServerError, WebError};
@@ -138,7 +138,7 @@ pub use server::{
     shutdown_channel, ApplicationRouter, ServerOutcome, ShutdownFuture, ShutdownHandle,
     ShutdownRequestError,
 };
-pub use server::{serve_application, shutdown_signal};
+pub use server::{serve_application, serve_application_with_overflow, shutdown_signal};
 #[cfg(all(feature = "actuator", feature = "security"))]
 pub use server::{
     serve_on_with_policy_and_actuator_and_security,

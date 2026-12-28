@@ -478,6 +478,7 @@ mod tests {
                 tls: Some(Tls::open(options).unwrap()),
                 ..ConnectionOptions::default()
             },
+            Default::default(),
         ));
         tokio::time::sleep(Duration::from_millis(50)).await;
         let (_endpoint, mut sender) = connect(address, made.cert.der()).await;
