@@ -52,3 +52,29 @@ fn the_inside_of_another_module_cannot_be_used() {
         assert!(errors.contains(expected), "{expected}:\n{errors}");
     }
 }
+
+/// SQLite would save the row without a key, and then could not read the table.
+#[test]
+fn a_key_that_the_database_cannot_choose_is_an_error() {
+    let errors = check("key");
+    for expected in [
+        "`#[id]` means that the database chooses `id`, but the migrations give column `id` of table `notes` no default, identity or trigger",
+        "Write `#[id(assigned)]`",
+        "the `uuid` feature of `scafra`",
+        "SCF0301",
+        "src/main.rs:62",
+    ] {
+        assert!(errors.contains(expected), "{expected}:\n{errors}");
+    }
+    // Assigned keys, `unchecked`, defaults, triggers and integers are accepted.
+    let keys = errors
+        .matches("`#[id]` means that the database chooses")
+        .count();
+    assert_eq!(keys, 1, "{errors}");
+    for accepted in ["drafts", "stamped", "counters"] {
+        assert!(
+            !errors.contains(&format!("table `{accepted}`")),
+            "{accepted}:\n{errors}"
+        );
+    }
+}

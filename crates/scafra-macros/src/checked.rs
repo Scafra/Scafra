@@ -63,6 +63,17 @@ impl Tables {
         Ok(())
     }
 
+    /// The migrations make the column, and nothing in them fills it when an
+    /// insert leaves it out. `false` when that is not certain.
+    #[allow(unused_variables, clippy::unused_self)]
+    pub(crate) fn is_unfilled(&self, table: &str, column: &str) -> bool {
+        #[cfg(feature = "sql")]
+        if let Some(schema) = &self.schema {
+            return schema.is_unfilled(table, column);
+        }
+        false
+    }
+
     /// Returns the names of the columns in the answer, when they are known.
     #[allow(unused_variables, clippy::unused_self)]
     pub(crate) fn check_query(

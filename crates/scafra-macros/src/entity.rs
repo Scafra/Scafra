@@ -351,8 +351,34 @@ impl Table {
                 .check_table(&table, std::iter::once(column.name.as_str()))
                 .map_err(|problem| Error::new_spanned(&column.field, problem))?;
         }
+        // The insert leaves out a key that the database chooses. SQLite then
+        // saves the row without a key, and the others refuse it.
+        if let Some(id) = columns.iter().find(|column| column.role == Role::Id) {
+            if tables.is_unfilled(&table, &id.name) {
+                return Err(Error::new_spanned(&id.field, unfilled_key(&table, id)));
+            }
+        }
         Ok(tables.track())
     }
+}
+
+fn unfilled_key(table: &str, id: &Column) -> String {
+    let field = &id.field;
+    let uuid = if is_uuid(&id.ty) {
+        ", for example `Uuid::new_v4()` with the `uuid` feature of `scafra` and `v4` of the `uuid` crate"
+    } else {
+        ""
+    };
+    format!(
+        "`#[id]` means that the database chooses `{field}`, but the migrations give column `{}` of table `{table}` no default, identity or trigger: SQLite would save rows without a key, and the other databases refuse them. Write `#[id(assigned)]` and set the key in the application{uuid}, or give the column a default in a migration",
+        id.name
+    )
+}
+
+/// `Uuid`, `uuid::Uuid` or `Option<Uuid>`, as it is written.
+fn is_uuid(ty: &Type) -> bool {
+    matches!(inner_of_option(ty), Type::Path(path)
+        if path.path.segments.last().is_some_and(|last| last.ident == "Uuid"))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

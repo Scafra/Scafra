@@ -10,6 +10,7 @@ description = "Every query here is wrong and must stop the build"
 [features]
 answer = []
 inside = []
+key = ["scafra/uuid"]
 
 [dependencies]
 scafra = { path = "../../../crates/scafra", features = ["sqlite", "web"] }
