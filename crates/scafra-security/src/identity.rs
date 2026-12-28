@@ -4,6 +4,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex, PoisonError},
+    time::SystemTime,
 };
 
 use axum::http::{request::Parts, HeaderValue};
@@ -32,6 +33,9 @@ pub(crate) struct Caller {
     user: Option<CurrentUser>,
     /// What was refused. The request records it when it ends.
     refused: Mutex<Vec<AuditEvent>>,
+    /// Work that goes on after the answer, such as a web socket, has no
+    /// request that records later, so a refusal is logged at once.
+    is_after_answer: bool,
 }
 
 impl Caller {
@@ -39,6 +43,7 @@ impl Caller {
         Arc::new(Self {
             user,
             refused: Mutex::default(),
+            is_after_answer: false,
         })
     }
 
@@ -119,9 +124,46 @@ impl CurrentUser {
         self.0.scopes.iter().map(String::as_str)
     }
 
-    /// The caller of the code that is running now.
+    /// The login is good until then, such as the end of a session. A web
+    /// socket or a stream that it opened ends then, and the user is no longer
+    /// [`CurrentUser::current`] after it.
+    pub fn with_expiry(mut self, ends: SystemTime) -> Self {
+        Arc::make_mut(&mut self.0).ends = Some(ends);
+        self
+    }
+
+    /// When the login runs out: the `exp` of a token, or the end of a session.
+    /// `None` for a login that does not, such as a password.
+    pub fn expires(&self) -> Option<SystemTime> {
+        self.0.ends
+    }
+
+    /// The caller of the code that is running now. Nobody after the login has
+    /// run out, also in a web socket that is still open.
     pub fn current() -> Option<Self> {
-        CALLER.try_with(|caller| caller.user.clone()).ok().flatten()
+        let user = CALLER
+            .try_with(|caller| caller.user.clone())
+            .ok()
+            .flatten()?;
+        (!user.has_expired()).then_some(user)
+    }
+
+    /// Whether there is a caller whose login has run out. Such work is for
+    /// nobody, and nobody may then choose a tenant for it.
+    #[doc(hidden)]
+    pub fn has_expired_caller() -> bool {
+        let user = CALLER.try_with(|caller| caller.user.clone()).ok().flatten();
+        user.is_some_and(|user| user.has_expired())
+    }
+
+    /// By the clock of the application, which a test moves.
+    fn has_expired(&self) -> bool {
+        let Some(ends) = self.0.ends else {
+            return false;
+        };
+        let application = scafra_foundation::current::application();
+        let clock = application.map(|application| application.clock());
+        clock.unwrap_or_default().now() >= ends
     }
 
     /// Runs `work` with this user as the caller.
@@ -134,6 +176,24 @@ impl CurrentUser {
         }
         output
     }
+}
+
+/// Takes the caller of the running request to work that goes on after the
+/// answer, such as a web socket. The work ends when the login runs out.
+#[doc(hidden)]
+pub fn carry_caller() -> Option<scafra_foundation::carried::Carried> {
+    let user = CALLER
+        .try_with(|caller| caller.user.clone())
+        .ok()
+        .flatten()?;
+    let ends = user.expires();
+    let caller = Arc::new(Caller {
+        user: Some(user),
+        refused: Mutex::default(),
+        is_after_answer: true,
+    });
+    let enter = move |work: &mut dyn FnMut()| CALLER.sync_scope(Arc::clone(&caller), work);
+    Some(scafra_foundation::carried::Carried::new(enter).until(ends))
 }
 
 /// Runs a request. Nobody is the caller when there is no user, also when the
@@ -184,13 +244,17 @@ pub fn allow(user: &CurrentUser, policy: &'static str, allowed: bool) -> Result<
 
 fn keep(event: AuditEvent) {
     let kept = CALLER.try_with(|caller| {
+        if caller.is_after_answer {
+            return false;
+        }
         caller
             .refused
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(event.clone());
+        true
     });
-    if kept.is_err() {
+    if kept != Ok(true) {
         crate::audit::log(&event);
     }
 }
@@ -238,5 +302,54 @@ mod tests {
             })
             .await;
         assert!(CurrentUser::current().is_none());
+    }
+
+    #[tokio::test]
+    async fn nobody_is_the_caller_after_the_login_runs_out() {
+        let application = Arc::new(scafra_foundation::AppRuntime::default());
+        let clock = scafra_foundation::clock::TestClock::new();
+        application.set_clock(clock.clock());
+        let ends = clock.now() + std::time::Duration::from_secs(60);
+        let ada = CurrentUser::new("ada").with_expiry(ends);
+        assert_eq!(ada.expires(), Some(ends));
+        assert_eq!(CurrentUser::new("ada").expires(), None);
+        let work = ada.run(async {
+            assert!(caller().is_ok());
+            clock.advance(std::time::Duration::from_secs(59));
+            assert!(caller().is_ok());
+            clock.advance(std::time::Duration::from_secs(1));
+            assert_eq!(caller().err(), Some(AccessDenied::Unauthenticated));
+        });
+        scafra_foundation::current::within(application, work).await;
+    }
+
+    #[tokio::test]
+    async fn the_caller_is_carried_to_work_after_the_answer() {
+        assert!(carry_caller().is_none(), "nobody to carry");
+        let ends = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        let ada = CurrentUser::new("ada").with_expiry(ends);
+        let application = Arc::new(scafra_foundation::AppRuntime::default());
+        application.change::<scafra_foundation::carried::Carriers>(|carriers| {
+            carriers.add("caller", carry_caller);
+        });
+        let request = with_caller(&Caller::new(Some(ada.clone())), async {
+            scafra_foundation::carried::RequestContext::capture()
+        });
+        let context = scafra_foundation::current::within(application, request).await;
+        assert_eq!(context.ends(), Some(ends));
+        let later = context.within(async { CurrentUser::current() }).await;
+        assert_eq!(later, Ok(Some(ada.clone())));
+        // Refusals after the answer are logged at once: nobody records later.
+        let refused = Arc::new(Caller {
+            user: Some(ada),
+            refused: Mutex::default(),
+            is_after_answer: true,
+        });
+        with_caller(&refused, async {
+            let user = caller().expect("a caller");
+            assert_eq!(allow(&user, "never", false), Err(AccessDenied::Forbidden));
+        })
+        .await;
+        assert!(refused.take_refused().is_empty());
     }
 }

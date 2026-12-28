@@ -5906,9 +5906,12 @@ name = "scafra-grpc"
 version = "2.0.1"
 dependencies = [
  "http",
+ "http-body",
+ "http-body-util",
  "scafra",
  "serde",
  "thiserror 2.0.24",
+ "tokio",
  "tokio-stream",
  "tonic",
  "tonic-health",

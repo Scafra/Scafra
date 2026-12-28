@@ -22,7 +22,10 @@ use axum::{
 };
 use futures_core::Stream;
 use futures_util::FutureExt;
-use scafra_foundation::AppRuntime;
+use scafra_foundation::{
+    carried::{Expired, RequestContext, Within},
+    AppRuntime,
+};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::Problem;
@@ -67,10 +70,16 @@ pub(crate) struct AllowedOrigins(pub(crate) Arc<[String]>);
 /// The route is protected as any other. A page on another site cannot open a
 /// socket in the name of its visitor: the origin must be that of the
 /// application, or one in `server.cors.allowed_origins`.
+///
+/// The work knows the user and the tenant of the request, as the route does.
+/// When the login runs out, such as a token or a session, the socket is closed:
+/// with code 1008 when the work waits for the client, otherwise the connection
+/// ends. `server.login_expiry: forget` keeps it open without a user.
 pub struct Socket {
     upgrade: WebSocketUpgrade,
     stopped: Stopped,
     max_message: usize,
+    context: RequestContext,
 }
 
 impl std::fmt::Debug for Socket {
@@ -100,6 +109,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Socket {
             upgrade,
             stopped,
             max_message: MAX_MESSAGE,
+            context: RequestContext::capture(),
         })
     }
 }
@@ -169,21 +179,26 @@ impl Socket {
     {
         let span = tracing::Span::current();
         let stopped = self.stopped;
+        let context = self.context;
         self.upgrade
             .max_message_size(self.max_message)
             .on_upgrade(move |socket| {
                 let connection = Connection {
                     socket,
                     stopped,
+                    expired: context.expiry(),
                     ping: tokio::time::interval_at(tokio::time::Instant::now() + PING, PING),
                     quiet: false,
                     done: false,
                 };
                 tracing::Instrument::instrument(
                     async move {
-                        match work(connection).await {
-                            Ok(()) | Err(SocketError::Closed) => {}
-                            Err(error) => tracing::warn!(%error, "a web socket failed"),
+                        // The connection says goodbye when the login runs
+                        // out; work that does not listen to it ends here.
+                        match context.within(work(connection)).await {
+                            Ok(Ok(()) | Err(SocketError::Closed)) => {}
+                            Ok(Err(error)) => tracing::warn!(%error, "a web socket failed"),
+                            Err(Expired) => tracing::debug!("a web socket ended with its login"),
                         }
                     },
                     span,
@@ -211,6 +226,8 @@ pub enum SocketError {
 pub struct Connection {
     socket: WebSocket,
     stopped: Stopped,
+    /// Resolves when the login that opened the socket runs out.
+    expired: Stopped,
     ping: tokio::time::Interval,
     /// Nothing has come since the last question.
     quiet: bool,
@@ -244,6 +261,9 @@ impl Connection {
                 }
                 () = &mut self.stopped => {
                     self.close(1001, "the server is restarting").await;
+                }
+                () = &mut self.expired => {
+                    self.close(1008, "the login has expired").await;
                 }
                 _ = self.ping.tick() => {
                     let ping = Message::Ping(Default::default());
@@ -280,6 +300,10 @@ impl Connection {
         // Work that only sends learns here that the application stops.
         if self.stopped.as_mut().now_or_never().is_some() {
             self.close(1001, "the server is restarting").await;
+            return Err(SocketError::Closed);
+        }
+        if self.expired.as_mut().now_or_never().is_some() {
+            self.close(1008, "the login has expired").await;
             return Err(SocketError::Closed);
         }
         self.socket.send(message).await.map_err(|_| {
@@ -332,8 +356,13 @@ impl Connection {
 /// [`Event`], also from a stream with [`LiveEvents::send`].
 ///
 /// A comment is sent every 15 seconds, so proxies keep the connection.
+///
+/// The work knows the user and the tenant of the request, as the route does.
+/// The events end when the login runs out, such as a token or a session, unless
+/// `server.login_expiry` is `forget`.
 pub struct LiveEvents<T = AnyEvent> {
     stopped: Stopped,
+    context: RequestContext,
     kind: PhantomData<fn(T)>,
 }
 
@@ -355,6 +384,7 @@ impl<S: Send + Sync, T> FromRequestParts<S> for LiveEvents<T> {
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         Ok(Self {
             stopped: stopped(parts),
+            context: RequestContext::capture(),
             kind: PhantomData,
         })
     }
@@ -368,7 +398,7 @@ impl LiveEvents {
         T: Stream<Item = Result<Event, E>> + Send + 'static,
         E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
     {
-        answer(self.stopped, events)
+        answer(self.stopped, self.context, events)
     }
 }
 
@@ -388,17 +418,17 @@ impl<T> LiveEvents<T> {
             work: Some(Box::pin(work)),
             receiver,
         };
-        answer(self.stopped, running)
+        answer(self.stopped, self.context, running)
     }
 }
 
-fn answer<T, E>(stopped: Stopped, events: T) -> Response
+fn answer<T, E>(stopped: Stopped, context: RequestContext, events: T) -> Response
 where
     T: Stream<Item = Result<Event, E>> + Send + 'static,
     E: Into<Box<dyn std::error::Error + Send + Sync>> + 'static,
 {
     Sse::new(UntilStopped {
-        events: Box::pin(events),
+        events: context.within(events),
         stopped,
     })
     .keep_alive(KeepAlive::default())
@@ -504,8 +534,9 @@ impl Stream for Running {
     }
 }
 
+/// The events end when the application stops, or the login runs out.
 struct UntilStopped<T> {
-    events: Pin<Box<T>>,
+    events: Within<T>,
     stopped: Stopped,
 }
 
@@ -516,6 +547,10 @@ impl<T: Stream> Stream for UntilStopped<T> {
         if self.stopped.as_mut().poll(context).is_ready() {
             return Poll::Ready(None);
         }
-        self.events.as_mut().poll_next(context)
+        match self.events.poll_with(context, Stream::poll_next) {
+            Poll::Ready(Ok(event)) => Poll::Ready(event),
+            Poll::Ready(Err(Expired)) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
     }
 }

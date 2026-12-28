@@ -1,6 +1,6 @@
 //! Empty files and sections, and where a reported problem is.
 
-use scafra_config::{ConfigError, ConfigLoader, ScafraConfig, UnknownCommands};
+use scafra_config::{ConfigError, ConfigLoader, LoginExpiry, ScafraConfig, UnknownCommands};
 use std::{
     fs,
     path::PathBuf,
@@ -281,4 +281,24 @@ fn reject_unknown_commands_reads_none() {
         "startup:\n  reject_unknown_commands: false\n",
     );
     assert!(case.load().is_err());
+}
+
+#[test]
+fn open_sockets_end_with_their_login_unless_told_otherwise() {
+    let case = Case::new();
+    assert_eq!(case.load().unwrap().server.login_expiry, LoginExpiry::Close);
+    for (text, expected) in [
+        ("close", LoginExpiry::Close),
+        ("forget", LoginExpiry::Forget),
+    ] {
+        let case = Case::new();
+        case.write(
+            "application.yaml",
+            &format!("server:\n  login_expiry: {text}\n"),
+        );
+        assert_eq!(case.load().unwrap().server.login_expiry, expected);
+    }
+    let case = Case::new();
+    case.write("application.yaml", "server:\n  login_expiry: keep\n");
+    assert!(case.load().is_err(), "nothing keeps the user");
 }

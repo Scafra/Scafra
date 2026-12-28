@@ -4,7 +4,7 @@ use std::pin::Pin;
 
 use scafra::{prelude::*, web::axum::Router};
 use scafra_grpc::{GrpcChannel, GrpcClients, GrpcSettingsError, OrStatus};
-use tokio_stream::Stream;
+use tokio_stream::{Stream, StreamExt};
 use tonic::{Request, Response, Status};
 
 pub mod api {
@@ -60,16 +60,17 @@ impl Shelf for Shelves {
     type AllStream = Pin<Box<dyn Stream<Item = Result<Item, Status>> + Send>>;
 
     async fn all(&self, _: Request<AllItems>) -> Result<Response<Self::AllStream>, Status> {
-        let items = (0..3).map(|amount| {
+        // Each item is made when the client reads it, after this function.
+        let items = tokio_stream::iter(0..3).map(|amount| {
+            let user = CurrentUser::current();
+            let user = user.as_ref().and_then(CurrentUser::name);
             Ok(Item {
                 name: format!("item {amount}"),
                 amount,
-                seen_by: String::new(),
+                seen_by: user.unwrap_or_default().to_owned(),
             })
         });
-        Ok(Response::new(Box::pin(tokio_stream::iter(
-            items.collect::<Vec<_>>(),
-        ))))
+        Ok(Response::new(Box::pin(items)))
     }
 
     async fn clear(&self, _: Request<AllItems>) -> Result<Response<AllItems>, Status> {
@@ -126,7 +127,8 @@ mod tests {
         assert_eq!(missing.message(), "resource not found");
         let mut items = ada.all(AllItems {}).await.expect("items").into_inner();
         let mut count = 0;
-        while items.message().await.expect("an item").is_some() {
+        while let Some(item) = items.message().await.expect("an item") {
+            assert_eq!(item.seen_by, "ada", "the stream knows the user");
             count += 1;
         }
         assert_eq!(count, 3);

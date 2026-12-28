@@ -146,6 +146,11 @@ pub(crate) fn install(router: Router, options: &RouterOptions, exceptions: Excep
         options.socket_origins.clone().into(),
     ));
     runtime.share(Arc::new(crate::rate::LocalRates::default()));
+    // Sockets and streams of events are for the user who opened them.
+    #[cfg(feature = "security")]
+    runtime.change::<scafra_foundation::carried::Carriers>(|carriers| {
+        carriers.add("caller", scafra_security::carry_caller);
+    });
     let stack = Arc::new(Stack {
         observation: Observation {
             runtime: runtime.clone(),
