@@ -23,8 +23,9 @@ pub enum ClientError {
     /// The address, or the one that a redirect led to, is not allowed.
     #[error("`{0}` led to an address that is not allowed")]
     Address(&'static str),
-    /// The circuit is open, or there are too many calls already.
-    #[error(transparent)]
+    /// The circuit is open, or there are too many calls already. It is also
+    /// the source, so that a function with `#[on_message]` can see it.
+    #[error("{0}")]
     Rejected(#[from] Rejected),
     /// The answer cannot be read.
     #[error("the answer of `{client}` could not be read: {reason}")]

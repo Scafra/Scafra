@@ -2,6 +2,7 @@
 
 mod papers;
 mod shop;
+mod stock;
 mod warehouse;
 
 // An application has one of them among its ordinary dependencies, where Scafra

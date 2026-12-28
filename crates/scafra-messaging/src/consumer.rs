@@ -1,6 +1,7 @@
 //! Calls a function for each message in a topic.
 
 use std::{
+    collections::{HashMap, VecDeque},
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -12,15 +13,19 @@ use std::{
 use scafra::{
     core::{BoxError, HookFuture},
     foundation::tracecontext,
+    resilience::Rejected,
 };
 use serde::Serialize;
-use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio::{
+    sync::{mpsc, OwnedSemaphorePermit, Semaphore},
+    task::JoinSet,
+};
 use tracing::Instrument;
 
 use crate::{
     message::RECEIVED,
     messages::{lock, Messages},
-    Delivery, Envelope, Message, MessagingSettings, Received, Subscription, Unusable,
+    Delivery, Envelope, Message, MessagingSettings, Receipt, Received, Subscription, Unusable,
 };
 
 /// Used by generated code.
@@ -68,6 +73,13 @@ pub(crate) struct Consumer {
     pub(crate) subscription: Subscription,
     retries: u32,
     delay: Duration,
+    /// `messaging.circuit_wait`, `circuit_wait_max_ms` and
+    /// `circuit_wait_limit_ms`.
+    circuit_wait: bool,
+    longest_circuit_wait: Duration,
+    circuit_wait_limit: Option<Duration>,
+    /// How many may wait for a circuit beside the lanes.
+    circuit_waiting: usize,
     #[cfg_attr(not(feature = "outbox"), allow(dead_code))]
     once: bool,
     on: AtomicBool,
@@ -91,6 +103,29 @@ pub(crate) fn group(
 }
 
 const LONGEST_DELAY: Duration = Duration::from_secs(60);
+/// Whether the function did not run its call because a circuit is open, as
+/// with `ClientError::Rejected` of `scafra-client` or `#[circuit_breaker]`.
+fn is_circuit_open(error: &(dyn std::error::Error + 'static)) -> bool {
+    let mut next = Some(error);
+    while let Some(error) = next {
+        if matches!(error.downcast_ref(), Some(Rejected::CircuitOpen { .. })) {
+            return true;
+        }
+        next = error.source();
+    }
+    false
+}
+
+/// A message that waits for a circuit, and where it stopped.
+struct Paused {
+    message: Arc<Envelope>,
+    receipt: Box<dyn Receipt>,
+    attempt: u32,
+    /// How often it has waited.
+    waits: u32,
+    /// When it began to wait for circuits.
+    waiting_since: Option<Instant>,
+}
 
 impl Consumer {
     pub(crate) fn new<M: Message>(
@@ -108,6 +143,9 @@ impl Consumer {
                 .unwrap_or(function.concurrency)
                 .max(1),
         };
+        let circuit_waiting = settings
+            .circuit_waiting
+            .unwrap_or(subscription.concurrency.saturating_mul(2));
         let report = Mutex::new(ConsumerReport {
             name: function.name,
             topic: subscription.topic.clone(),
@@ -129,6 +167,11 @@ impl Consumer {
                 .or(function.retries)
                 .unwrap_or(settings.retries),
             delay: Duration::from_millis(settings.retry_delay_ms),
+            circuit_wait: settings.circuit_wait,
+            longest_circuit_wait: Duration::from_millis(settings.circuit_wait_max_ms),
+            circuit_wait_limit: (settings.circuit_wait_limit_ms > 0)
+                .then(|| Duration::from_millis(settings.circuit_wait_limit_ms)),
+            circuit_waiting,
             once: function.once,
             on: AtomicBool::new(true),
             work: Box::new(move |message| Ok(work(Arc::new(message.read()?)))),
@@ -223,18 +266,70 @@ impl Consumer {
         result
     }
 
-    /// Handles one message until it is done, given up, or time to stop.
-    async fn handle(self: &Arc<Self>, delivery: Delivery, messages: &Messages) {
+    /// Handles one message until it is done, given up, or time to stop. With
+    /// `may_wait_aside`, a message whose function found a circuit open is
+    /// given back to wait elsewhere, so the lane goes on with other keys.
+    async fn handle(
+        self: &Arc<Self>,
+        delivery: Delivery,
+        messages: &Messages,
+        may_wait_aside: bool,
+    ) -> Option<Paused> {
         let Delivery { message, receipt } = delivery;
-        let message = Arc::new(message);
+        let paused = Paused {
+            message: Arc::new(message),
+            receipt,
+            attempt: 1,
+            waits: 0,
+            waiting_since: None,
+        };
+        self.go_on(paused, messages, may_wait_aside).await
+    }
+
+    async fn go_on(
+        self: &Arc<Self>,
+        paused: Paused,
+        messages: &Messages,
+        may_wait_aside: bool,
+    ) -> Option<Paused> {
+        let Paused {
+            message,
+            receipt,
+            mut attempt,
+            mut waits,
+            mut waiting_since,
+        } = paused;
         self.update(|report| report.running += 1);
         let _running = Running(self);
-        let mut attempt = 1;
         let reason = loop {
             let Err(error) = self.attempt(&message, attempt, messages).await else {
                 break None;
             };
             let text = error.to_string();
+            if self.may_wait_for(&*error, &mut waiting_since) {
+                // The other service was not called, so the attempt does not
+                // count. The circuit lets a call through when its time is up.
+                self.update(|report| report.last_error = Some(text.clone()));
+                if may_wait_aside {
+                    return Some(Paused {
+                        message,
+                        receipt,
+                        attempt,
+                        waits,
+                        waiting_since,
+                    });
+                }
+                waits = waits.saturating_add(1);
+                let delay = self.delay_after(waits).min(self.longest_circuit_wait);
+                tracing::debug!(
+                    consumer = self.name, message = %message.id, ?delay, error = %text,
+                    "a message waits until a circuit lets calls through again"
+                );
+                if !messages.pause(delay).await {
+                    return None;
+                }
+                continue;
+            }
             let hopeless = error.is::<Unusable>() || error.is::<serde_json::Error>();
             self.update(|report| {
                 report.failures += 1;
@@ -250,16 +345,16 @@ impl Consumer {
             );
             attempt += 1;
             if !messages.0.in_test && !messages.pause(delay).await {
-                return;
+                return None;
             }
             if messages.is_stopping() {
-                return;
+                return None;
             }
         };
         if let Some(reason) = reason {
             let letter = messages.dead_letter(self, &message, attempt, &reason);
             if !self.bury(letter, messages).await {
-                return;
+                return None;
             }
         }
         match receipt.confirm().await {
@@ -273,6 +368,21 @@ impl Consumer {
             ),
         }
         self.update(|report| report.handled += 1);
+        None
+    }
+
+    /// Whether the error is an open circuit that the message waits for.
+    fn may_wait_for(
+        &self,
+        error: &(dyn std::error::Error + 'static),
+        waiting_since: &mut Option<Instant>,
+    ) -> bool {
+        if !self.circuit_wait || !is_circuit_open(error) {
+            return false;
+        }
+        let since = *waiting_since.get_or_insert_with(Instant::now);
+        self.circuit_wait_limit
+            .is_none_or(|limit| since.elapsed() < limit)
     }
 
     fn delay_after(&self, attempt: u32) -> Duration {
@@ -426,38 +536,123 @@ struct Lanes {
     places: Arc<Semaphore>,
     all: usize,
     tasks: Vec<AbortOnDrop<()>>,
+    aside: Arc<Aside>,
+}
+
+/// Messages that wait for an open circuit beside the lanes, so that the lanes
+/// go on with other keys.
+struct Aside {
+    /// The key of each message that waits, and the messages with the same key
+    /// that came after it. They keep their places.
+    keys: Mutex<HashMap<String, VecDeque<Work1>>>,
+    /// How many messages may wait here. They give their places back.
+    room: Arc<Semaphore>,
+    all: usize,
+    tasks: Mutex<JoinSet<()>>,
+}
+
+impl Aside {
+    /// `None` when the message waits behind one with the same key.
+    fn behind(&self, work: Work1) -> Option<Work1> {
+        let Some(key) = &work.0.message.key else {
+            return Some(work);
+        };
+        match lock(&self.keys).get_mut(key) {
+            Some(queue) => {
+                queue.push_back(work);
+                None
+            }
+            None => Some(work),
+        }
+    }
+
+    /// Lets the message wait in a task of its own, and then those behind it.
+    fn wait(
+        self: &Arc<Self>,
+        paused: Paused,
+        room: OwnedSemaphorePermit,
+        consumer: &Arc<Consumer>,
+        messages: &Messages,
+    ) {
+        let key = paused.message.key.clone();
+        if let Some(key) = &key {
+            // Before the lane takes the next message.
+            lock(&self.keys).insert(key.clone(), VecDeque::new());
+        }
+        let (aside, consumer, messages) =
+            (Arc::clone(self), Arc::clone(consumer), messages.clone());
+        let work = async move {
+            let _room = room;
+            consumer.go_on(paused, &messages, false).await;
+            let Some(key) = key else { return };
+            while let Some((delivery, place)) = aside.next_after(&key) {
+                if !messages.is_stopping() {
+                    consumer.handle(delivery, &messages, false).await;
+                }
+                drop(place);
+            }
+        };
+        let mut tasks = lock(&self.tasks);
+        while tasks.try_join_next().is_some() {}
+        tasks.spawn(work);
+    }
+
+    /// The next message with the key, or `None` when the key no longer waits.
+    fn next_after(&self, key: &str) -> Option<Work1> {
+        let mut keys = lock(&self.keys);
+        let next = keys.get_mut(key).and_then(VecDeque::pop_front);
+        if next.is_none() {
+            keys.remove(key);
+        }
+        next
+    }
 }
 
 impl Lanes {
     fn start(consumer: &Arc<Consumer>, messages: &Messages) -> Self {
         let count = consumer.subscription.concurrency;
+        // One waits for each that is handled, so there is no pause between.
+        let all = count.saturating_mul(2).min(Semaphore::MAX_PERMITS);
+        let room = consumer.circuit_waiting.min(Semaphore::MAX_PERMITS);
+        let aside = Arc::new(Aside {
+            keys: Mutex::default(),
+            room: Arc::new(Semaphore::new(room)),
+            all: room,
+            tasks: Mutex::default(),
+        });
         let mut tasks = Vec::with_capacity(count);
         let lanes = (0..count)
             .map(|_| {
                 let (sender, mut receiver) = mpsc::unbounded_channel::<Work1>();
                 let waiting = Arc::new(AtomicUsize::new(0));
                 let (consumer, messages) = (Arc::clone(consumer), messages.clone());
-                let left = Arc::clone(&waiting);
+                let (left, aside) = (Arc::clone(&waiting), Arc::clone(&aside));
                 tasks.push(AbortOnDrop(tokio::spawn(async move {
-                    while let Some((delivery, place)) = receiver.recv().await {
+                    while let Some(work) = receiver.recv().await {
                         // What nobody has begun with is for the next instance.
                         if !messages.is_stopping() {
-                            consumer.handle(delivery, &messages).await;
+                            if let Some((delivery, place)) = aside.behind(work) {
+                                let room = Arc::clone(&aside.room).try_acquire_owned().ok();
+                                let paused =
+                                    consumer.handle(delivery, &messages, room.is_some()).await;
+                                if let (Some(paused), Some(room)) = (paused, room) {
+                                    aside.wait(paused, room, &consumer, &messages);
+                                }
+                                drop(place);
+                            }
                         }
                         left.fetch_sub(1, Ordering::Relaxed);
-                        drop(place);
                     }
                 })));
                 (sender, waiting)
             })
             .collect();
-        // One waits for each that is handled, so there is no pause between.
-        let all = count.saturating_mul(2).min(Semaphore::MAX_PERMITS);
         Self {
             lanes,
             places: Arc::new(Semaphore::new(all)),
             all,
             tasks,
+            aside,
         }
     }
 
@@ -480,10 +675,16 @@ impl Lanes {
         }
     }
 
+    /// Waits until every message that was taken is done, also those aside.
     async fn idle(&self) {
         let _ = self
             .places
             .acquire_many(u32::try_from(self.all).unwrap_or(u32::MAX))
+            .await;
+        let _ = self
+            .aside
+            .room
+            .acquire_many(u32::try_from(self.aside.all).unwrap_or(u32::MAX))
             .await;
     }
 
@@ -492,5 +693,7 @@ impl Lanes {
         for mut task in self.tasks {
             let _ = (&mut task.0).await;
         }
+        let mut aside = std::mem::take(&mut *lock(&self.aside.tasks));
+        while aside.join_next().await.is_some() {}
     }
 }
