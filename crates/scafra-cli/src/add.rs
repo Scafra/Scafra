@@ -752,10 +752,11 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
         if part.is_database() {
             add_build_script(&mut project)?;
         }
+        project.save_manifest()?;
+        // Only once the actuator is in Cargo.toml, so that /health stays.
         if *part == Part::Actuator {
             remove_generated_health_route(&project)?;
         }
-        project.save_manifest()?;
         add_settings(&project.configuration(), recipe.settings)?;
         if !recipe.development.is_empty() {
             add_development_settings(&project, recipe.development)?;
