@@ -99,6 +99,7 @@ pub(crate) fn template_files(
             "#[scafra::main]\nasync fn main() {}\n".to_owned(),
         ),
         ("README.md", project_readme(kind)),
+        (".gitignore", "/target\n".to_owned()),
     ];
 
     let has_openapi = features
@@ -455,7 +456,7 @@ fn add_web_files(files: &mut Vec<(&'static str, String)>) {
 
 pub struct GreetingPrefix(pub String);
 
-#[bean]
+#[provides]
 pub fn greeting_prefix() -> GreetingPrefix {
     GreetingPrefix(String::from("Hello,"))
 }

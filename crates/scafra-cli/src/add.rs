@@ -1,8 +1,12 @@
 //! `scafra add`: a part of Scafra with its settings and an example.
 
-use std::fs;
+use std::{
+    fs,
+    io::{self, BufRead, IsTerminal, Write},
+    path::Path,
+};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
 
 use crate::{
@@ -128,6 +132,9 @@ struct Recipe {
     library_feature: Option<&'static str>,
     /// Top-level sections of the configuration.
     settings: &'static [(&'static str, &'static str)],
+    /// Sections of the profiles `dev` and `test` only, so that the application
+    /// starts and its tests pass before it is set up for production.
+    development: &'static [(&'static str, &'static str)],
     /// A new file with an example, unless it exists.
     example: Option<(&'static str, &'static str)>,
     next: &'static str,
@@ -139,6 +146,13 @@ const DATABASE: &[(&str, &str)] = &[(
 )];
 const DATABASE_NEXT: &str =
     "Make a table with its routes and tests: scafra generate resource product name:string price:i64";
+
+/// A token that is only good on the computer of the developer, as in
+/// `scafra new --kind crud`.
+const DEVELOPMENT_TOKEN: &[(&str, &str)] = &[(
+    "security",
+    "security:\n  # Only for your own computer. Production needs SCAFRA_SECURITY_BEARER_TOKEN.\n  bearer_token: dev-token\n",
+)];
 
 const SESSIONS: &[(&str, &str)] = &[(
     "security",
@@ -181,16 +195,21 @@ impl Part {
                     "security",
                     "security:\n  enabled: true\n  # Set the token with SCAFRA_SECURITY_BEARER_TOKEN.\n",
                 )],
-                next: "Open a route to everyone with `#[public]`, or ask for a role with `#[roles(\"admin\")]`.",
+                development: DEVELOPMENT_TOKEN,
+                next: "Open a route to everyone with `#[public]`, or ask for a role with `#[roles(\"admin\")]`. While you develop, send `Authorization: Bearer dev-token`: change it with `security.bearer_token` in application-dev.yaml and application-test.yaml. In production set SCAFRA_PROFILE=production and `security.bearer_token` with SCAFRA_SECURITY_BEARER_TOKEN.",
                 ..Recipe::default()
             },
             Self::Jwks => Recipe {
                 feature: Some("jwks"),
                 settings: &[(
                     "security",
-                    "security:\n  enabled: true\n  jwt:\n    enabled: true\n    # The address of your identity provider, for example\n    # https://login.example.com/realms/shop\n    # issuer: \n    # audience: \n",
+                    "security:\n  enabled: true\n  jwt:\n    enabled: true\n    # Your identity provider, for example:\n    # issuer_uri: https://login.example.com/realms/shop\n    # audiences: [shop]\n",
                 )],
-                next: "Set `security.jwt.issuer` and `security.jwt.audience`.",
+                development: &[(
+                    "security",
+                    "security:\n  # Only for your own computer: a token instead of the identity provider.\n  bearer_token: dev-token\n  jwt:\n    enabled: false\n",
+                )],
+                next: "Set `security.jwt.issuer_uri` and `security.jwt.audiences`: the application does not start in production without them. While you develop, send `Authorization: Bearer dev-token`: application-dev.yaml and application-test.yaml set `security.bearer_token` and `security.jwt.enabled: false`.",
                 ..Recipe::default()
             },
             Self::Actuator => Recipe {
@@ -218,7 +237,8 @@ impl Part {
             Self::Accounts => Recipe {
                 feature: Some("accounts"),
                 settings: &[("security", "security:\n  enabled: true\n")],
-                next: "Take `Passwords` in a component. `scafra new --kind fullstack` has all the pages that users need.",
+                development: DEVELOPMENT_TOKEN,
+                next: "Take `Passwords` in a component. `scafra new --kind fullstack` has all the pages that users need. While you develop, send `Authorization: Bearer dev-token`: change it with `security.bearer_token` in application-dev.yaml and application-test.yaml. In production set SCAFRA_PROFILE=production and `security.bearer_token` with SCAFRA_SECURITY_BEARER_TOKEN, or turn on `security.session`.",
                 ..Recipe::default()
             },
             Self::Oidc => Recipe {
@@ -318,7 +338,7 @@ impl Part {
             Self::Batch => Recipe {
                 feature: Some("jobs"),
                 library: Some("scafra-batch"),
-                next: "Take `scafra_batch::Batches` in a `#[job]`, and call `batches.batch(name, key).run(source, save)`. It needs a database.",
+                next: "Take `scafra_batch::Batches` in a `#[job]`, and call `batches.batch(name, key).run(source, save)`.",
                 ..Recipe::default()
             },
             Self::Flags => Recipe {
@@ -496,7 +516,7 @@ impl Part {
                     "src/summary.rs",
                     "use scafra::prelude::*;\nuse scafra_ai::Ai;\n\n/// Sums a text up. Every call costs money, so there is a limit.\n#[post(\"/summary\")]\n#[limits(rate = \"10/1m\")]\nasync fn summary(ai: Ai, text: String) -> Result<String> {\n    let answer = ai\n        .prompt(text)\n        .system(\"Sum the text up in one sentence.\")\n        .send()\n        .await?;\n    Ok(answer.text)\n}\n",
                 )),
-                next: "Set SCAFRA_AI_API_KEY and start the application. In tests `scafra_ai::FakeAi` answers.",
+                next: "The application does not start until `ai.api_key` is set, best with SCAFRA_AI_API_KEY, or `ai.provider: compatible` and `ai.url` name a model on this computer. `ai.model` and `ai.effort` are in the configuration. In tests `scafra_ai::FakeAi` answers.",
                 ..Recipe::default()
             },
             Self::Vault => Recipe {
@@ -505,7 +525,7 @@ impl Part {
                     "scafra",
                     "scafra:\n  import:\n    - vault:secret/data/shop\n",
                 )],
-                next: "Set VAULT_ADDR and VAULT_TOKEN where the application runs, or VAULT_ROLE in Kubernetes.",
+                next: "The application does not start until VAULT_ADDR and VAULT_TOKEN are set where it runs, or VAULT_ROLE in Kubernetes, and `scafra.import` names your secret instead of `vault:secret/data/shop`.",
                 ..Recipe::default()
             },
             Self::Aws => Recipe {
@@ -514,7 +534,7 @@ impl Part {
                     "scafra",
                     "scafra:\n  import:\n    - aws-secret:shop/production\n",
                 )],
-                next: "The application signs in as the machine or the pod that it runs on. `aws-parameters:/shop/` reads Parameter Store.",
+                next: "The application does not start until it can read the secret: write its name in `scafra.import` instead of `aws-secret:shop/production`, and run it where AWS credentials are found, such as the machine or the pod. `aws-parameters:/shop/` reads Parameter Store.",
                 ..Recipe::default()
             },
             Self::Azure => Recipe {
@@ -523,7 +543,7 @@ impl Part {
                     "scafra",
                     "scafra:\n  import:\n    - azure-secrets:my-vault\n",
                 )],
-                next: "Write the name of your vault. Two hyphens in the name of a secret are a dot: `data--url` is `data.url`. The application signs in with its managed identity.",
+                next: "The application does not start until it can read the vault: write its name in `scafra.import` instead of `azure-secrets:my-vault`, and run it where it signs in, with its managed identity or `az login`. Two hyphens in the name of a secret are a dot: `data--url` is `data.url`.",
                 ..Recipe::default()
             },
             Self::Google => Recipe {
@@ -532,13 +552,13 @@ impl Part {
                     "scafra",
                     "scafra:\n  import:\n    - google-secret:my-project/shop\n",
                 )],
-                next: "Write the project and the secret. The secret is JSON. The application signs in as the service account that it runs as.",
+                next: "The application does not start until it can read the secret: write your project and secret in `scafra.import` instead of `google-secret:my-project/shop`, and run it where it signs in, as its service account or after `gcloud auth application-default login`. The secret is JSON.",
                 ..Recipe::default()
             },
             Self::Test => Recipe {
                 example: Some((
                     "src/tests.rs",
-                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    app.get(\"/no-such-page\").await.assert_status(404);\n}\n",
+                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\").get(\"/no-such-page\").await.assert_status(404);\n}\n",
                 )),
                 next: "Run it: scafra test",
                 ..Recipe::default()
@@ -552,6 +572,25 @@ impl Part {
 
     const fn is_database(self) -> bool {
         matches!(self, Self::Postgres | Self::Mysql | Self::Sqlite)
+    }
+
+    /// Parts that keep what they know in tables.
+    const fn needs_database(self) -> bool {
+        matches!(
+            self,
+            Self::Admin
+                | Self::Batch
+                | Self::ApiKeys
+                | Self::Passkeys
+                | Self::Seaorm
+                | Self::Notifications
+        )
+    }
+
+    fn name(self) -> String {
+        self.to_possible_value()
+            .map(|value| value.get_name().to_owned())
+            .unwrap_or_default()
     }
 }
 
@@ -594,8 +633,16 @@ pub(crate) fn catalog(markdown: bool) -> String {
 }
 
 pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let parts = with_database(
+        project.has_database(),
+        parts,
+        interactive,
+        &mut io::stdin().lock(),
+        &mut io::stdout(),
+    )?;
     let mut project = project.clone();
-    for part in parts {
+    for part in &parts {
         let recipe = part.recipe();
         if let Some(feature) = recipe.feature {
             if project.add_feature(feature)? {
@@ -635,20 +682,16 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             add_file(&project, "static/app.css", "")?;
             add_build_script(&mut project)?;
         }
-        if *part == Part::Passkeys {
-            project.add_library("scafra-session");
-        }
         if matches!(
             part,
             Part::Sessions | Part::Oidc | Part::Ldap | Part::Saml | Part::Admin | Part::Passkeys
-        ) && project.has_database()
-        {
-            // A login is then the same for all instances, and survives a restart.
+        ) {
+            // They keep the login in a session.
             project.add_library("scafra-session");
-            project.add_library_feature("scafra-session", "database")?;
-        }
-        if *part == Part::Admin {
-            project.add_library("scafra-session");
+            if project.has_database() {
+                // A login is then the same for all instances, and survives a restart.
+                project.add_library_feature("scafra-session", "database")?;
+            }
         }
         if *part == Part::Flags && project.has_database() {
             // Every instance then sees a change.
@@ -687,7 +730,10 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             project.add_dependency("async-graphql", "7.2", &[]);
         }
         if *part == Part::Notifications {
-            project.add_library("scafra-mail");
+            // Mail, webhooks and live messages.
+            for library in ["scafra-mail", "scafra-client", "scafra-channels"] {
+                project.add_library(library);
+            }
         }
         // Libraries that can work together do so when both are there.
         for (library, feature, other) in [
@@ -704,7 +750,10 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             add_build_script(&mut project)?;
         }
         project.save_manifest()?;
-        add_settings(&project, recipe.settings)?;
+        add_settings(&project.configuration(), recipe.settings)?;
+        if !recipe.development.is_empty() {
+            add_development_settings(&project, recipe.development)?;
+        }
         if let Some((path, text)) = recipe.example {
             add_example(&project, path, text)?;
         }
@@ -726,14 +775,89 @@ fn add_build_script(project: &mut Project) -> Result<()> {
     Ok(())
 }
 
+/// The parts that need a database come after one. Without a database, the
+/// developer chooses one, or a script is told to.
+pub(crate) fn with_database(
+    has_database: bool,
+    parts: &[Part],
+    interactive: bool,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<Vec<Part>> {
+    // `scafra add admin sqlite` is the same as `scafra add sqlite admin`.
+    let (mut chosen, others): (Vec<Part>, Vec<Part>) =
+        parts.iter().partition(|part| part.is_database());
+    let needs = others.iter().find(|part| part.needs_database());
+    if let Some(needs) = needs.filter(|_| !has_database && chosen.is_empty()) {
+        let name = needs.name();
+        if !interactive {
+            bail!(
+                "`{name}` needs a database, and nothing was changed: run `scafra add sqlite {name}`, or postgres or mysql instead of sqlite"
+            );
+        }
+        writeln!(output, "`{name}` needs a database.")?;
+        let database = loop {
+            let answer = crate::commands::ask("postgres, mysql or sqlite? ", input, output)?;
+            match Part::from_str(&answer, true) {
+                Ok(part) if part.is_database() => break part,
+                _ => writeln!(output, "`{answer}` is not one of them.")?,
+            }
+        };
+        chosen.push(database);
+    }
+    chosen.extend(others);
+    Ok(chosen)
+}
+
+/// Writes the sections in the profiles `dev` and `test`, never in another.
+/// The profile `dev` is chosen in the configuration as `scafra new --kind
+/// crud` does, unless a profile is chosen there already.
+fn add_development_settings(project: &Project, settings: &[(&str, &str)]) -> Result<()> {
+    let configuration = project.configuration();
+    let folder = configuration.parent().unwrap_or(project.root());
+    for profile in ["dev", "test"] {
+        let path = ["yaml", "yml"]
+            .into_iter()
+            .map(|extension| folder.join(format!("application-{profile}.{extension}")))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| folder.join(format!("application-{profile}.yaml")));
+        add_settings(&path, settings)?;
+    }
+    let text = if configuration.is_file() {
+        fs::read_to_string(&configuration)
+            .with_context(|| format!("could not read {}", configuration.display()))?
+    } else {
+        String::new()
+    };
+    let chooses_profile = has_section(&text, "scafra.profiles")
+        || text
+            .lines()
+            .any(|line| line.trim_start().starts_with("profiles:"));
+    if chooses_profile {
+        return Ok(());
+    }
+    if has_section(&text, "scafra") {
+        println!(
+            "{}: choose the profile `dev` while you develop, with `scafra.profiles.active: dev` or SCAFRA_PROFILE=dev",
+            configuration.display()
+        );
+        return Ok(());
+    }
+    add_settings(&configuration, PROFILES)
+}
+
+const PROFILES: &[(&str, &str)] = &[(
+    "scafra",
+    "scafra:\n  profiles:\n    active: dev # production: SCAFRA_PROFILE=production\n",
+)];
+
 /// Adds the sections that are missing. What the developer wrote stays.
-fn add_settings(project: &Project, settings: &[(&str, &str)]) -> Result<()> {
+fn add_settings(path: &Path, settings: &[(&str, &str)]) -> Result<()> {
     if settings.is_empty() {
         return Ok(());
     }
-    let path = project.configuration();
     let mut text = if path.is_file() {
-        fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?
+        fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?
     } else {
         String::new()
     };
@@ -751,7 +875,7 @@ fn add_settings(project: &Project, settings: &[(&str, &str)]) -> Result<()> {
         text.push_str(addition);
         println!("{}: `{section}`", path.display());
     }
-    fs::write(&path, text).with_context(|| format!("could not write {}", path.display()))
+    fs::write(path, text).with_context(|| format!("could not write {}", path.display()))
 }
 
 fn has_section(text: &str, section: &str) -> bool {
@@ -813,6 +937,57 @@ mod tests {
             fs::read_to_string(page).unwrap(),
             crate::explain::ERRORS,
             "copy crates/scafra-cli/src/errors.md to docs/error-codes.md"
+        );
+    }
+
+    fn choose(
+        has_database: bool,
+        parts: &[Part],
+        interactive: bool,
+        answers: &str,
+    ) -> (Result<Vec<Part>>, String) {
+        let mut output = Vec::new();
+        let chosen = with_database(
+            has_database,
+            parts,
+            interactive,
+            &mut answers.as_bytes(),
+            &mut output,
+        );
+        (chosen, String::from_utf8(output).unwrap())
+    }
+
+    #[test]
+    fn a_part_with_tables_needs_a_database() {
+        for part in [
+            Part::Admin,
+            Part::Batch,
+            Part::ApiKeys,
+            Part::Passkeys,
+            Part::Seaorm,
+            Part::Notifications,
+        ] {
+            let (chosen, _) = choose(false, &[Part::Openapi, part], false, "");
+            let error = chosen.unwrap_err().to_string();
+            assert!(
+                error.contains("needs a database") && error.contains("scafra add sqlite"),
+                "{error}"
+            );
+            let (chosen, output) = choose(false, &[part], true, "oracle\nmysql\n");
+            assert_eq!(chosen.unwrap(), [Part::Mysql, part]);
+            assert!(output.contains("`oracle` is not one of them"), "{output}");
+            assert_eq!(choose(true, &[part], false, "").0.unwrap(), [part]);
+        }
+        // The database is added first, wherever it is named.
+        assert_eq!(
+            choose(false, &[Part::Admin, Part::Sqlite], false, "")
+                .0
+                .unwrap(),
+            [Part::Sqlite, Part::Admin]
+        );
+        assert_eq!(
+            choose(false, &[Part::Mail], false, "").0.unwrap(),
+            [Part::Mail]
         );
     }
 

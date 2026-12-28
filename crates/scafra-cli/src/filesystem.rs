@@ -111,7 +111,7 @@ fn canonical_project(project: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn absolute_path(path: &Path) -> Result<PathBuf> {
+pub(crate) fn absolute_path(path: &Path) -> Result<PathBuf> {
     let path = if path.is_absolute() {
         path.to_owned()
     } else {
@@ -132,7 +132,7 @@ fn absolute_path(path: &Path) -> Result<PathBuf> {
     Ok(normalized)
 }
 
-fn relative_path(from: &Path, to: &Path) -> Result<PathBuf> {
+pub(crate) fn relative_path(from: &Path, to: &Path) -> Result<PathBuf> {
     if path_prefix(from) != path_prefix(to) || has_root(from) != has_root(to) {
         bail!(
             "cannot express local dependency path from {} to {}",

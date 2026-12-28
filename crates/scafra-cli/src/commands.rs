@@ -10,7 +10,7 @@ use crate::{
         ApplicationKind, AsyncapiCommand, CommandKind, ConfigCommand, DbCommand, OpenapiCommand,
     },
     expand::expand,
-    filesystem::{run_cargo, run_dev},
+    filesystem::{absolute_path, relative_path, run_cargo, run_dev},
     generator::create_project,
     project::{describe, run_program, Project},
 };
@@ -25,6 +25,23 @@ fn write_json(path: &Path, value: &serde_json::Value) -> Result<()> {
     std::fs::write(path, text).with_context(|| format!("could not write {}", path.display()))?;
     println!("Wrote {}", path.display());
     Ok(())
+}
+
+/// The editor reads `$schema` from the folder of the configuration file, so
+/// the path starts there. Without a relative path, such as on another drive,
+/// it is the path as given.
+pub(crate) fn schema_reference(configuration: &Path, schema: &Path) -> String {
+    let folder = configuration.parent().unwrap_or(Path::new(""));
+    let relative =
+        absolute_path(folder).and_then(|folder| relative_path(&folder, &absolute_path(schema)?));
+    let Ok(relative) = relative else {
+        return schema.display().to_string();
+    };
+    relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 fn read_json(path: &Path) -> Result<serde_json::Value> {
@@ -208,9 +225,16 @@ pub(crate) fn run(command: CommandKind) -> Result<()> {
             let application = &describe(bin.as_deref())?["configSchema"];
             write_json(&output, &scafra_config::complete_schema(application))?;
             if output != Path::new("-") {
+                let configuration = Project::current()
+                    .map(|project| project.configuration())
+                    .unwrap_or_else(|_| PathBuf::from("application.yaml"));
                 println!(
-                    "Put this at the top of application.yaml:\n# yaml-language-server: $schema={}",
-                    output.display()
+                    "Put this at the top of {}:\n# yaml-language-server: $schema={}",
+                    configuration
+                        .strip_prefix(".")
+                        .unwrap_or(&configuration)
+                        .display(),
+                    schema_reference(&configuration, &output)
                 );
             }
             Ok(())
@@ -352,7 +376,11 @@ fn ask_for_kind(input: &mut impl BufRead, output: &mut impl Write) -> Result<App
     }
 }
 
-fn ask(question: &str, input: &mut impl BufRead, output: &mut impl Write) -> Result<String> {
+pub(crate) fn ask(
+    question: &str,
+    input: &mut impl BufRead,
+    output: &mut impl Write,
+) -> Result<String> {
     write!(output, "{question}")?;
     output.flush()?;
     let mut answer = String::new();
