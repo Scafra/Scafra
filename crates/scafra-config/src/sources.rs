@@ -1112,7 +1112,13 @@ impl ConfigLoader {
             // The whole name, so that the operator finds the variable.
             let path = path.map_err(|()| ConfigError::InvalidValue {
                 path: key.clone(),
-                source_kind: UNKNOWN_ENVIRONMENT_NAME.to_owned(),
+                source_kind: match double_underscore_spelling(schema, target, raw_path) {
+                    Some(spelling) => format!(
+                        "{UNKNOWN_ENVIRONMENT_NAME}; did you mean `{}{spelling}`?",
+                        &key[..key.len() - raw_path.len()]
+                    ),
+                    None => UNKNOWN_ENVIRONMENT_NAME.to_owned(),
+                },
             })?;
             if origins
                 .get(&path)
@@ -1478,6 +1484,57 @@ fn named_by_application(
         path.push(found.map_or(part, |(name, _)| name).to_owned());
     }
     schema.is_none().then(|| path.join("."))
+}
+
+/// `CLIENTS__LAGER__URL` for `CLIENTS_LAGER_URL`, when a file has an entry
+/// `clients.lager`. The name of an entry is chosen by the application, so a
+/// single `_` cannot say where it ends; `__` can. Each part is the longest
+/// run of words that names a key in the files, and the words after the last
+/// such key are one field. Only a spelling that the loader reads is offered.
+fn double_underscore_spelling(
+    schema: &serde_yaml::Value,
+    known: &serde_yaml::Value,
+    raw_path: &str,
+) -> Option<String> {
+    if raw_path.contains("__") {
+        return None;
+    }
+    let words = raw_path.split('_').collect::<Vec<_>>();
+    if words.iter().any(|word| word.is_empty()) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut node = known;
+    // Below the entry, the schema of the application is not known.
+    let mut fixed = Some(schema);
+    let mut names_entry = false;
+    let mut rest = words.as_slice();
+    while let Some(mapping) = node.as_mapping().filter(|_| !rest.is_empty()) {
+        let found = (1..=rest.len()).rev().find_map(|count| {
+            let name = rest[..count].join("_").to_ascii_lowercase();
+            mapping.iter().find_map(|(key, value)| {
+                let key = key.as_str()?.to_ascii_lowercase().replace('-', "_");
+                (key == name).then_some((count, value))
+            })
+        });
+        let Some((count, value)) = found else {
+            break;
+        };
+        let part = rest[..count].join("_").to_ascii_lowercase();
+        fixed = fixed.and_then(|schema| schema.get(part.as_str()));
+        names_entry |= fixed.is_none();
+        parts.push(rest[..count].join("_"));
+        node = value;
+        rest = &rest[count..];
+    }
+    if !rest.is_empty() {
+        parts.push(rest.join("_"));
+    }
+    if !names_entry {
+        return None;
+    }
+    let spelling = parts.join("__");
+    named_by_application(schema, known, &spelling).map(|_| spelling)
 }
 
 fn path_exists(value: &serde_yaml::Value, parts: &[String], parent_path: &str) -> bool {

@@ -271,6 +271,67 @@ fn an_unknown_environment_variable_is_named_in_full() {
     assert!(!rendered.contains("9000"), "{rendered}");
 }
 
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+struct Application {
+    clients: std::collections::BTreeMap<String, Client>,
+}
+
+#[derive(Debug, Default, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+struct Client {
+    url: Option<String>,
+    timeout_ms: u64,
+}
+
+#[test]
+fn a_variable_for_a_named_entry_suggests_double_underscores() {
+    let clients =
+        "clients:\n  lager:\n    url: http://lager\n  lager_v2:\n    url: http://lager2\n";
+    for (suffix, suggestion) in [
+        ("CLIENTS_LAGER_URL", "CLIENTS__LAGER__URL"),
+        ("CLIENTS_LAGER_TIMEOUT_MS", "CLIENTS__LAGER__TIMEOUT_MS"),
+        ("CLIENTS_LAGER_V2_URL", "CLIENTS__LAGER_V2__URL"),
+    ] {
+        let mut case = Case::new();
+        case.write("application.yaml", clients);
+        let name = case.variable(suffix, "http://secret-host");
+        let rendered = case.loader().load::<Application>().unwrap_err().to_string();
+        let suggested = format!("{}_{suggestion}", case.prefix);
+        assert!(rendered.contains(&format!("`{name}`")), "{rendered}");
+        assert!(
+            rendered.contains(&format!("did you mean `{suggested}`?")),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("secret-host"), "{rendered}");
+
+        // The suggestion is read.
+        std::env::remove_var(&name);
+        let value = if suffix.ends_with("URL") {
+            "http://read"
+        } else {
+            "9"
+        };
+        case.variable(suggestion, value);
+        let loaded = case.loader().load::<Application>().unwrap();
+        let client = &loaded.clients[if suffix.contains("V2") {
+            "lager_v2"
+        } else {
+            "lager"
+        }];
+        assert!(
+            client.url.as_deref() == Some("http://read") || client.timeout_ms == 9,
+            "{loaded:?}"
+        );
+    }
+
+    // An entry that no file names gives no guess.
+    let mut case = Case::new();
+    case.variable("CLIENTS_LAGER_URL", "http://lager");
+    let rendered = case.loader().load::<Application>().unwrap_err().to_string();
+    assert!(!rendered.contains("did you mean"), "{rendered}");
+}
+
 #[test]
 fn kubernetes_service_links_are_not_settings() {
     let mut case = Case::new();

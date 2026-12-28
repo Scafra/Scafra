@@ -33,7 +33,10 @@ a field: `server.max_request_body_bytes` becomes
 underscore. Names that the application chooses, such as those of clients,
 databases and groups of consumers, work the same way: `SCAFRA_CLIENTS__STOCK__URL`
 sets `clients.stock.url`, and `STOCK_ROOM` is also the client `stock-room` of a
-file. Legacy single-underscore names work only when the serialized schema
+file. A single-underscore name such as `SCAFRA_CLIENTS_STOCK_URL` is
+refused, because the name of a client can contain `_`; when a file has the
+client `stock`, the error suggests `SCAFRA_CLIENTS__STOCK__URL`. Legacy
+single-underscore names work only when the serialized schema
 identifies exactly one path. Duplicate environment spellings resolving to one
 path, ambiguous names, invalid names and unknown fields fail. Secret fields
 omitted by serialization remain supported injection targets. Sequence values
