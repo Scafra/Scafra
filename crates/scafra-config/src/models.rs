@@ -630,7 +630,7 @@ pub enum UnknownCommands {
     Typos,
     /// Every one. Options, which start with `-`, are never checked.
     All,
-    /// None: every argument is left to the application.
+    /// None: every argument is left to the application, also `--help`.
     None,
 }
 
