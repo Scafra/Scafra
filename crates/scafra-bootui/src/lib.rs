@@ -116,14 +116,13 @@ pub fn start_managed_with_config(
     let address = prepared.address;
     let router = managed_router(config, prepared)?;
     let policy = config.shutdown.policy();
+    let backlog = config.server.listen_backlog;
     let (shutdown, signal) = scafra_web::shutdown_channel();
     let task = tokio::spawn(async move {
-        let listener = tokio::net::TcpListener::bind(address)
-            .await
-            .map_err(|source| {
-                tracing::error!(error_kind = "bootui_bind", "BootUI listener could not bind");
-                scafra_web::ServerError::from(scafra_web::WebError::Bind { address, source })
-            })?;
+        let listener = scafra_web::listen_with_backlog(address, backlog).map_err(|source| {
+            tracing::error!(error_kind = "bootui_bind", "BootUI listener could not bind");
+            scafra_web::ServerError::from(scafra_web::WebError::Bind { address, source })
+        })?;
         tracing::info!(target: "scafra::startup", %address, "Scafra BootUI started");
         scafra_web::serve_finalized_listener_with_shutdown(listener, router, signal, policy).await
     });

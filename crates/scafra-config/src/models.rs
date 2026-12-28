@@ -24,6 +24,9 @@ pub struct ServerConfig {
     pub header_read_timeout_seconds: u64,
     /// How long a connection may be silent.
     pub idle_timeout_seconds: u64,
+    /// How many connections the kernel keeps ready before the server accepts
+    /// them. Linux caps it at `net.core.somaxconn`.
+    pub listen_backlog: u32,
     /// How many clients can be connected.
     pub max_connections: usize,
     /// Whether a connection over `max_connections` is answered with `503` and
@@ -398,6 +401,7 @@ impl Default for ServerConfig {
             max_request_body_bytes: 1024 * 1024,
             header_read_timeout_seconds: 10,
             idle_timeout_seconds: 60,
+            listen_backlog: 4096,
             max_connections: 10_000,
             reject_overflow: true,
             max_overflow_connections: 128,
@@ -475,6 +479,12 @@ impl Config for ServerConfig {
                 self.max_connections as u64,
                 1,
                 1000000,
+            ),
+            (
+                "server.listen_backlog",
+                u64::from(self.listen_backlog),
+                1,
+                65535,
             ),
             (
                 "server.max_overflow_connections",

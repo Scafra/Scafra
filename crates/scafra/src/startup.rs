@@ -380,11 +380,12 @@ where
             reason
         }
     };
-    let (result, reason) = match web::serve_application_with_overflow(
+    let (result, reason) = match web::serve_application_with_admission(
         address,
         deadline.drain_policy(delay),
         options,
         overflow_options(&config),
+        config.server.listen_backlog,
         router,
         shutdown,
         Box::new(on_server_started),
@@ -576,8 +577,7 @@ impl Operations {
             .parse::<std::net::IpAddr>()
             .map_err(|error| StartupError::Address(error.to_string()))?;
         let address = std::net::SocketAddr::new(ip, port);
-        let listener = tokio::net::TcpListener::bind(address)
-            .await
+        let listener = web::listen_with_backlog(address, config.server.listen_backlog)
             .map_err(|source| web::WebError::Bind { address, source })?;
         startup!(%address, "operational endpoints have a port of their own");
         let (shutdown, signal) = web::shutdown_channel();

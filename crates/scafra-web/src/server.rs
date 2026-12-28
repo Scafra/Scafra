@@ -520,14 +520,16 @@ where
     .await
 }
 
-/// [`serve_application`] with the answer to connections over the limit, for
-/// every kind of router.
+/// [`serve_application`] with the listen backlog of the port and the answer
+/// to connections over the limit, for every kind of router.
 #[doc(hidden)]
-pub async fn serve_application_with_overflow<F>(
+#[allow(clippy::too_many_arguments)]
+pub async fn serve_application_with_admission<F>(
     address: SocketAddr,
     policy: ShutdownPolicy,
     options: crate::RouterOptions,
     overflow: crate::OverflowOptions,
+    listen_backlog: u32,
     router: Option<ApplicationRouter>,
     shutdown: F,
     on_server_started: Box<dyn FnOnce() + Send>,
@@ -541,6 +543,7 @@ where
         policy,
         (options, Some(overflow)),
         router,
+        listen_backlog,
     )
     .await
 }
@@ -560,8 +563,49 @@ where
     result
 }
 
+/// The listen backlog of `TcpListener::bind` (mio 1.x, as the standard
+/// library), for the functions that are not given one.
+pub(crate) const DEFAULT_LISTEN_BACKLOG: u32 = 128;
+
+/// Opens a port as `TcpListener::bind` does, with room for `backlog`
+/// connections that the kernel has completed but the server has not accepted
+/// yet. Linux caps it at `net.core.somaxconn`, which is logged.
+pub fn listen_with_backlog(address: SocketAddr, backlog: u32) -> std::io::Result<TcpListener> {
+    let socket = if address.is_ipv4() {
+        tokio::net::TcpSocket::new_v4()?
+    } else {
+        tokio::net::TcpSocket::new_v6()?
+    };
+    // As `TcpListener::bind`: a restarted server can bind while old
+    // connections are in TIME_WAIT. Windows would share the port instead.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    if let Some(ceiling) = somaxconn().filter(|ceiling| backlog > *ceiling) {
+        scafra_foundation::warn!(
+            backlog,
+            effective = ceiling,
+            "server.listen_backlog is capped by net.core.somaxconn; raise it with sysctl"
+        );
+    }
+    socket.listen(backlog)
+}
+
+/// The ceiling of the listen backlog on Linux.
+fn somaxconn() -> Option<u32> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    // A small file of the kernel, read once when a port is opened.
+    std::fs::read_to_string("/proc/sys/net/core/somaxconn")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// Opens the port, or takes the one that `scafra dev` kept open.
-async fn open(address: SocketAddr) -> std::io::Result<TcpListener> {
+async fn open(address: SocketAddr, backlog: u32) -> std::io::Result<TcpListener> {
     #[cfg(debug_assertions)]
     {
         let listener = match scafra_dev::given(address) {
@@ -569,13 +613,13 @@ async fn open(address: SocketAddr) -> std::io::Result<TcpListener> {
                 given.set_nonblocking(true)?;
                 TcpListener::from_std(given)?
             }
-            None => TcpListener::bind(address).await?,
+            None => listen_with_backlog(address, backlog)?,
         };
         scafra_dev::listening(listener.local_addr()?);
         Ok(listener)
     }
     #[cfg(not(debug_assertions))]
-    TcpListener::bind(address).await
+    listen_with_backlog(address, backlog)
 }
 
 async fn serve_on_with_signal<F>(
@@ -594,6 +638,7 @@ where
         policy,
         (options, None),
         supplied_router,
+        DEFAULT_LISTEN_BACKLOG,
     )
     .await
 }
@@ -606,6 +651,7 @@ async fn serve_on_with_overflow<F>(
     policy: ShutdownPolicy,
     (options, overflow): (crate::RouterOptions, Option<crate::OverflowOptions>),
     supplied_router: Option<ApplicationRouter>,
+    listen_backlog: u32,
 ) -> Result<ServerOutcome, ServerError>
 where
     F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
@@ -637,7 +683,7 @@ where
         None => crate::routing::build_router_with_options(&options).map_err(ServerError::from)?,
     };
     scafra_foundation::startup!("application routes built");
-    let listener = open(address)
+    let listener = open(address, listen_backlog)
         .await
         .map_err(|source| ServerError::from(WebError::Bind { address, source }))?;
     scafra_foundation::startup!(%address, "server socket bound");
@@ -735,6 +781,49 @@ fn signal_error(name: &str, error: std::io::Error) -> WebError {
         error.kind(),
         format!("failed to install {name} handler: {error}"),
     ))
+}
+
+#[cfg(test)]
+mod listen_tests {
+    use super::listen_with_backlog;
+    use std::time::Duration;
+    use tokio::net::TcpStream;
+
+    /// How many of `tries` connections complete while nothing is accepted.
+    async fn completed(address: std::net::SocketAddr, tries: usize) -> usize {
+        let mut open = Vec::new();
+        for _ in 0..tries {
+            let connect = TcpStream::connect(address);
+            if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_millis(300), connect).await
+            {
+                open.push(stream);
+            }
+        }
+        open.len()
+    }
+
+    #[tokio::test]
+    async fn the_backlog_bounds_connections_that_are_not_accepted_yet() {
+        let roomy = listen_with_backlog("127.0.0.1:0".parse().unwrap(), 64).unwrap();
+        assert_eq!(completed(roomy.local_addr().unwrap(), 6).await, 6);
+        if cfg!(target_os = "linux") {
+            // Linux keeps one more than the backlog and drops the other SYNs.
+            let tight = listen_with_backlog("127.0.0.1:0".parse().unwrap(), 1).unwrap();
+            assert_eq!(completed(tight.local_addr().unwrap(), 6).await, 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn ipv6_and_a_port_in_use_behave_as_with_bind() {
+        if let Ok(listener) = listen_with_backlog("[::1]:0".parse().unwrap(), 16) {
+            let address = listener.local_addr().unwrap();
+            assert!(address.is_ipv6());
+            TcpStream::connect(address).await.unwrap();
+        }
+        let taken = listen_with_backlog("127.0.0.1:0".parse().unwrap(), 16).unwrap();
+        let error = listen_with_backlog(taken.local_addr().unwrap(), 16).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    }
 }
 
 #[cfg(test)]

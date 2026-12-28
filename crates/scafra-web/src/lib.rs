@@ -132,13 +132,15 @@ pub use scafra_security::{BasicAuthConfig, CurrentUser, SecurityConfig};
 pub use scope::{scope_factory, RequestScopes, ScopeFactory};
 pub use scope::{RequestScoped, Scoped};
 pub use server::{
+    listen_with_backlog, serve_application, serve_application_with_admission, shutdown_signal,
+};
+pub use server::{
     run, run_on, run_on_with_log_level, serve_application_router_with_options_and_callbacks,
     serve_finalized_listener_with_shutdown, serve_finalized_router_with_callbacks, serve_on,
     serve_on_with_policy, serve_on_with_shutdown, serve_router_with_options_and_callbacks,
     shutdown_channel, ApplicationRouter, ServerOutcome, ShutdownFuture, ShutdownHandle,
     ShutdownRequestError,
 };
-pub use server::{serve_application, serve_application_with_overflow, shutdown_signal};
 #[cfg(all(feature = "actuator", feature = "security"))]
 pub use server::{
     serve_on_with_policy_and_actuator_and_security,
