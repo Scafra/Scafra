@@ -64,6 +64,8 @@ async fn reserve(
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             SLOW_DONE.fetch_add(1, Ordering::SeqCst);
         }
+        // Long enough for a test to stop the process in the middle.
+        "long" => tokio::time::sleep(std::time::Duration::from_secs(2)).await,
         "bomb" => panic!("the box exploded"),
         "second" if received().is_none_or(|message| message.attempt < 2) => {
             return Err("not the first time".into());

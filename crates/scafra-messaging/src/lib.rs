@@ -30,9 +30,15 @@
 //! - **Nothing is lost.** With the feature `outbox`, a message is a row in the
 //!   database until the broker has confirmed it. A function that takes messages
 //!   confirms one when it has returned `Ok`, and never before.
+//!   Without a broker, the broker in memory forgets its messages when the
+//!   process stops, so the row stays until every function in the process has
+//!   returned `Ok` or given the message up; the next start sends what is left.
+//!   Dead letters stay in memory too.
 //! - **A message can come twice**, when a process stops at the wrong moment.
 //!   `once` makes the function handle it once: the id of the message is saved in
 //!   the same transaction as what the function does.
+//!   Without a broker, a message that comes again after a restart comes to
+//!   every function, also to those that had finished it.
 //! - **Messages with the same key are handled in the order they came in**, also
 //!   with `concurrency`.
 //! - **A message that always fails does not stop the others.** After `retries`
@@ -55,6 +61,12 @@
 //! | `messaging.retry_delay_ms` | wait before the first of them; it doubles | 200 |
 //! | `messaging.remember_days` | how long `once` remembers a message | 7 |
 //! | `messaging.poll_ms` | how often the outbox is read when nothing is sent | 1000 |
+//! | `messaging.memory_held` | without a broker: messages in memory that are not handled everywhere yet; at most 9000 | 1000 |
+//! | `messaging.memory_lease_ms` | without a broker: how long the instance with messages in memory keeps the right to send; at least 500 | 5000 |
+//! | `messaging.circuit_wait` | a message that found a circuit open waits beside the others instead of using an attempt | `true` |
+//! | `messaging.circuit_wait_max_ms` | the longest pause before it asks the circuit again | 5000 |
+//! | `messaging.circuit_wait_limit_ms` | after so long, an open circuit uses attempts again; 0 waits as long as it takes | 0 |
+//! | `messaging.circuit_waiting` | messages of one function that may wait beside the others | twice the `concurrency` |
 //! | `messaging.consumers.<name>` | `enabled`, `concurrency`, `retries` and `group` of one function | |
 
 #[cfg(feature = "asyncapi")]
@@ -176,7 +188,7 @@ pub async fn messages(
     clock: Clock,
     extension: Extension,
 ) -> Result<Messages, SendError> {
-    let store = outbox::Store::open(database, &extension).await?;
+    let store = outbox::Store::open(database, &extension, settings.memory_held).await?;
     Messages::for_application(&settings, broker, Some(store), clock, &extension)
 }
 

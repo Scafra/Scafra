@@ -4,11 +4,13 @@ use scafra::{
     jobs::{JobId, JobQueue},
     test::TestApp,
 };
+use scafra_client::{FakeHttp, Reply};
 use scafra_messaging::{Envelope, KeptMessages, Messages};
 use serde_json::json;
 
 use crate::{
     shop::{Order, OrderPlaced},
+    stock::HANDLED,
     warehouse::{Summary, SLOW_DONE, SLOW_STARTED},
 };
 
@@ -128,11 +130,12 @@ async fn text_that_is_no_message_is_put_aside_at_once(app: TestApp) {
     let report = messages.consumers();
     assert!(report
         .iter()
+        .filter(|consumer| consumer.topic == "orders.placed")
         .all(|consumer| consumer.dead == 1 && consumer.failures == 1));
 }
 
 #[scafra::test(config("messaging.consumers.reserv.concurrency" = 2))]
-#[should_panic(expected = "there is no such function; the functions are count_orders, reserve")]
+#[should_panic(expected = "there is no such function; the functions are ask_stock, count_orders, reserve")]
 async fn a_name_that_does_not_exist_stops_the_start(app: TestApp) {
     drop(app);
 }
@@ -188,4 +191,69 @@ async fn work_in_the_queue_is_done_later_and_again(app: TestApp) {
     assert_eq!(error(torn).await.as_deref(), Some("the paper is torn"));
     let endless = error(endless).await.unwrap();
     assert!(endless.contains("longer than 200ms"), "{endless}");
+}
+
+#[scafra::test]
+async fn a_message_waits_while_a_circuit_is_open_and_other_keys_go_on(app: TestApp) {
+    let http = app.shared::<FakeHttp>();
+    // The first call opens the circuit, and the next one closes it again.
+    http.answer("stock", "GET /stock/pen", Reply::status(503));
+    http.answer("stock", "GET /stock/pen", Reply::json(&5));
+    let handled = || HANDLED.lock().unwrap().clone();
+    let ask = |item: &str, number: u32| {
+        let asked = json!({ "item": item, "number": number });
+        app.post("/stock").json(&asked)
+    };
+    ask("pen", 1).await.assert_status(200);
+    // More with the same key than there are places for one function.
+    ask("pen", 2).await.assert_status(200);
+    ask("pen", 3).await.assert_status(200);
+    ask("local", 1).await.assert_status(200);
+    let started = std::time::Instant::now();
+    while handled().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(10), "nothing was handled");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Long enough for every attempt there would be without waiting.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(handled(), [("local".to_owned(), 1)]);
+    assert!(app.shared::<KeptMessages>().dead().is_empty());
+    assert_eq!(http.sent("stock").len(), 1);
+
+    app.advance(Duration::from_secs(61)).await;
+    let started = std::time::Instant::now();
+    while handled().len() < 4 {
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", handled());
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let pen = |number| ("pen".to_owned(), number);
+    assert_eq!(handled(), [("local".to_owned(), 1), pen(1), pen(2), pen(3)]);
+    assert!(app.shared::<KeptMessages>().dead().is_empty());
+    assert_eq!(http.sent("stock").len(), 4);
+    // The last one is confirmed after the function returned.
+    app.settle().await;
+    let report = app.shared::<Messages>().consumers();
+    let asking = report.iter().find(|consumer| consumer.name == "ask_stock");
+    let counts = asking.map(|consumer| (consumer.handled, consumer.dead));
+    assert_eq!(counts, Some((4, 0)));
+}
+
+#[scafra::test(config("messaging.circuit_wait" = false))]
+async fn an_open_circuit_uses_attempts_when_the_configuration_says_so(app: TestApp) {
+    let http = app.shared::<FakeHttp>();
+    http.answer("stock", "GET /stock/ink", Reply::status(503));
+    let asked = json!({ "item": "ink", "number": 1 });
+    app.post("/stock").json(&asked).await.assert_status(200);
+    app.settle().await;
+    let dead = app.shared::<KeptMessages>().dead();
+    assert_eq!(dead.len(), 1);
+    assert_eq!(dead[0].headers["scafra-dead-attempts"], "4");
+    assert!(dead[0].headers["scafra-dead-reason"].contains("not called for a while"));
+    assert_eq!(http.sent("stock").len(), 1);
+}
+
+#[scafra::test(config("messaging.memory_held" = 0))]
+#[should_panic(expected = "messaging.memory_held: write a number from 1 to 9000")]
+async fn a_limit_of_no_messages_in_memory_stops_the_start(app: TestApp) {
+    drop(app);
 }
