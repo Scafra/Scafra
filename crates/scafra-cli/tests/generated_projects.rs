@@ -280,7 +280,9 @@ fn cli_output(directory: &Path, arguments: &[&str]) -> Output {
 
 /// `scafra add` in a member of a workspace that inherits `scafra` writes the
 /// new crates in `[workspace.dependencies]` of the root too, in a folder above
-/// or in the same manifest. What was there stays as it was (#31).
+/// or in the same manifest. What was there stays as it was (#31). The paths of
+/// the copied example are written for Unix.
+#[cfg(unix)]
 #[test]
 fn a_part_added_in_a_workspace_is_written_in_its_root() {
     let workspace = TestWorkspace::new("workspace-parts");
