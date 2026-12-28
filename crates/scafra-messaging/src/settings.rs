@@ -45,9 +45,10 @@ pub struct MessagingSettings {
     /// start waits so long. It is renewed five times as often. At least 500.
     pub memory_lease_ms: u64,
     /// A message whose function found a circuit open, as with
-    /// `ClientError::Rejected`, waits until the circuit lets a call through,
-    /// beside the others, so other keys go on. `false` counts it as an
-    /// attempt.
+    /// `ClientError::Rejected` (an error whose sources contain
+    /// `Rejected::CircuitOpen`), waits until the circuit lets a call through,
+    /// beside the others, so other keys go on. The function runs again each
+    /// time it asks. `false` counts it as an attempt.
     pub circuit_wait: bool,
     /// The longest pause before such a message asks the circuit again. The
     /// pauses begin with `retry_delay_ms` and double.

@@ -103,8 +103,10 @@ pub(crate) fn group(
 }
 
 const LONGEST_DELAY: Duration = Duration::from_secs(60);
-/// Whether the function did not run its call because a circuit is open, as
-/// with `ClientError::Rejected` of `scafra-client` or `#[circuit_breaker]`.
+/// Whether the function did not run its call because a circuit is open: the
+/// error or one of its sources is `Rejected::CircuitOpen`, as with
+/// `ClientError::Rejected` of `scafra-client`. An error of your own that wraps
+/// it with `#[error(transparent)]` hides it.
 fn is_circuit_open(error: &(dyn std::error::Error + 'static)) -> bool {
     let mut next = Some(error);
     while let Some(error) = next {
@@ -261,7 +263,7 @@ impl Consumer {
             }
         };
         // What was confirmed last must be saved, or it is delivered again.
-        lanes.idle().await;
+        lanes.idle(messages.is_stopping()).await;
         subscriber.close().await;
         result
     }
@@ -301,6 +303,10 @@ impl Consumer {
         } = paused;
         self.update(|report| report.running += 1);
         let _running = Running(self);
+        // It was put aside: it waits before it asks again.
+        if waiting_since.is_some() && !self.wait_for_circuit(&mut waits, &message, messages).await {
+            return None;
+        }
         let reason = loop {
             let Err(error) = self.attempt(&message, attempt, messages).await else {
                 break None;
@@ -319,13 +325,7 @@ impl Consumer {
                         waiting_since,
                     });
                 }
-                waits = waits.saturating_add(1);
-                let delay = self.delay_after(waits).min(self.longest_circuit_wait);
-                tracing::debug!(
-                    consumer = self.name, message = %message.id, ?delay, error = %text,
-                    "a message waits until a circuit lets calls through again"
-                );
-                if !messages.pause(delay).await {
+                if !self.wait_for_circuit(&mut waits, &message, messages).await {
                     return None;
                 }
                 continue;
@@ -369,6 +369,27 @@ impl Consumer {
         }
         self.update(|report| report.handled += 1);
         None
+    }
+
+    /// Waits before a message asks an open circuit again. `false` when it is
+    /// time to stop.
+    async fn wait_for_circuit(
+        &self,
+        waits: &mut u32,
+        message: &Envelope,
+        messages: &Messages,
+    ) -> bool {
+        *waits = waits.saturating_add(1);
+        // Never a loop without a pause, whatever the configuration says.
+        let delay = self
+            .delay_after(*waits)
+            .min(self.longest_circuit_wait)
+            .max(Duration::from_millis(10));
+        tracing::debug!(
+            consumer = self.name, message = %message.id, ?delay,
+            "a message waits until a circuit lets calls through again"
+        );
+        messages.pause(delay).await
     }
 
     /// Whether the error is an open circuit that the message waits for.
@@ -559,7 +580,14 @@ impl Aside {
         };
         match lock(&self.keys).get_mut(key) {
             Some(queue) => {
-                queue.push_back(work);
+                // It gives its place back when there is room, so the lanes
+                // take other messages meanwhile.
+                let (delivery, place) = work;
+                let permit = match Arc::clone(&self.room).try_acquire_owned() {
+                    Ok(room) => room,
+                    Err(_) => place,
+                };
+                queue.push_back((delivery, permit));
                 None
             }
             None => Some(work),
@@ -613,7 +641,10 @@ impl Lanes {
         let count = consumer.subscription.concurrency;
         // One waits for each that is handled, so there is no pause between.
         let all = count.saturating_mul(2).min(Semaphore::MAX_PERMITS);
-        let room = consumer.circuit_waiting.min(Semaphore::MAX_PERMITS);
+        let room = consumer
+            .circuit_waiting
+            .min(Semaphore::MAX_PERMITS)
+            .min(u32::MAX as usize);
         let aside = Arc::new(Aside {
             keys: Mutex::default(),
             room: Arc::new(Semaphore::new(room)),
@@ -632,11 +663,16 @@ impl Lanes {
                         // What nobody has begun with is for the next instance.
                         if !messages.is_stopping() {
                             if let Some((delivery, place)) = aside.behind(work) {
-                                let room = Arc::clone(&aside.room).try_acquire_owned().ok();
-                                let paused =
-                                    consumer.handle(delivery, &messages, room.is_some()).await;
-                                if let (Some(paused), Some(room)) = (paused, room) {
-                                    aside.wait(paused, room, &consumer, &messages);
+                                let may = aside.room.available_permits() > 0;
+                                let paused = consumer.handle(delivery, &messages, may).await;
+                                if let Some(paused) = paused {
+                                    match Arc::clone(&aside.room).try_acquire_owned() {
+                                        Ok(room) => aside.wait(paused, room, &consumer, &messages),
+                                        // Another lane took the room: it waits here.
+                                        Err(_) => {
+                                            consumer.go_on(paused, &messages, false).await;
+                                        }
+                                    }
                                 }
                                 drop(place);
                             }
@@ -675,17 +711,21 @@ impl Lanes {
         }
     }
 
-    /// Waits until every message that was taken is done, also those aside.
-    async fn idle(&self) {
+    /// Waits until the messages in the lanes are done. When the application
+    /// stops, also those aside, which stop waiting then. Otherwise they may
+    /// wait for a circuit long after the connection to the broker is back.
+    async fn idle(&self, stopping: bool) {
         let _ = self
             .places
             .acquire_many(u32::try_from(self.all).unwrap_or(u32::MAX))
             .await;
-        let _ = self
-            .aside
-            .room
-            .acquire_many(u32::try_from(self.aside.all).unwrap_or(u32::MAX))
-            .await;
+        if stopping {
+            let _ = self
+                .aside
+                .room
+                .acquire_many(u32::try_from(self.aside.all).unwrap_or(u32::MAX))
+                .await;
+        }
     }
 
     async fn finish(self) {
@@ -695,5 +735,33 @@ impl Lanes {
         }
         let mut aside = std::mem::take(&mut *lock(&self.aside.tasks));
         while aside.join_next().await.is_some() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    enum Shown {
+        #[error("{0}")]
+        Rejected(#[from] Rejected),
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    enum Hidden {
+        #[error(transparent)]
+        Rejected(#[from] Rejected),
+    }
+
+    #[test]
+    fn an_open_circuit_is_seen_in_the_sources() {
+        let open = Rejected::CircuitOpen { name: "stock" };
+        let check = |error: BoxError| is_circuit_open(&*error);
+        assert!(check(Box::new(open)));
+        assert!(check(Box::new(Shown::from(open))));
+        assert!(!check(Box::new(Hidden::from(open))));
+        assert!(!check(Box::new(Rejected::Busy { name: "stock" })));
+        assert!(!check("the shelf is broken".into()));
     }
 }

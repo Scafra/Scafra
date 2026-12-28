@@ -205,7 +205,9 @@ async fn a_message_waits_while_a_circuit_is_open_and_other_keys_go_on(app: TestA
         app.post("/stock").json(&asked)
     };
     ask("pen", 1).await.assert_status(200);
+    // More with the same key than there are places for one function.
     ask("pen", 2).await.assert_status(200);
+    ask("pen", 3).await.assert_status(200);
     ask("local", 1).await.assert_status(200);
     let started = std::time::Instant::now();
     while handled().is_empty() {
@@ -220,18 +222,20 @@ async fn a_message_waits_while_a_circuit_is_open_and_other_keys_go_on(app: TestA
 
     app.advance(Duration::from_secs(61)).await;
     let started = std::time::Instant::now();
-    while handled().len() < 3 {
+    while handled().len() < 4 {
         assert!(started.elapsed() < Duration::from_secs(20), "{:?}", handled());
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let pen = |number| ("pen".to_owned(), number);
-    assert_eq!(handled(), [("local".to_owned(), 1), pen(1), pen(2)]);
+    assert_eq!(handled(), [("local".to_owned(), 1), pen(1), pen(2), pen(3)]);
     assert!(app.shared::<KeptMessages>().dead().is_empty());
-    assert_eq!(http.sent("stock").len(), 3);
+    assert_eq!(http.sent("stock").len(), 4);
+    // The last one is confirmed after the function returned.
+    app.settle().await;
     let report = app.shared::<Messages>().consumers();
     let asking = report.iter().find(|consumer| consumer.name == "ask_stock");
     let counts = asking.map(|consumer| (consumer.handled, consumer.dead));
-    assert_eq!(counts, Some((3, 0)));
+    assert_eq!(counts, Some((4, 0)));
 }
 
 #[scafra::test(config("messaging.circuit_wait" = false))]
