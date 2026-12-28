@@ -536,6 +536,43 @@ fn migration(project: &Project, name: &str, sql: &str) -> Result<String> {
     Ok(relative.display().to_string())
 }
 
+/// Whether a migration creates the table.
+fn has_table(project: &Project, table: &str) -> Result<bool> {
+    let directory = project.root().join("migrations");
+    if !directory.is_dir() {
+        return Ok(false);
+    }
+    for entry in fs::read_dir(&directory).context("could not read migrations")? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|extension| extension != "sql") {
+            continue;
+        }
+        let sql = fs::read_to_string(&path)
+            .with_context(|| format!("could not read {}", path.display()))?;
+        if creates_table(&sql, table) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn creates_table(sql: &str, table: &str) -> bool {
+    let sql = sql.to_ascii_lowercase();
+    sql.match_indices("create table").any(|(start, found)| {
+        let rest = sql[start + found.len()..].trim_start();
+        let rest = rest
+            .strip_prefix("if not exists")
+            .map_or(rest, str::trim_start);
+        rest.trim_start_matches(['"', '`'])
+            .strip_prefix(table)
+            .is_some_and(|after| {
+                !after.starts_with(|character: char| {
+                    character.is_ascii_alphanumeric() || character == '_'
+                })
+            })
+    })
+}
+
 fn entity(name: &Name, fields: &[Field], has_openapi: bool, serde: bool) -> String {
     let mut derives = vec!["Debug", "Clone"];
     if serde {
@@ -737,7 +774,17 @@ fn create_table(project: &Project, many: &str, fields: &[Field], database: Datab
 }
 
 fn repository(project: &mut Project, name: &str, fields: &[String]) -> Result<()> {
-    let name = Name::of(name)?;
+    let mut name = Name::of(name)?;
+    if has_table(project, &name.snake)? {
+        // `scafra generate repository products` for the table `products`:
+        // its rows are a `Product`.
+        let one = singular(&name.snake);
+        if one != name.snake {
+            name.pascal = pascal(&one);
+            name.many_pascal = pascal(&name.snake);
+        }
+        name.many.clone_from(&name.snake);
+    }
     let fields = Field::all(fields)?;
     Database::of(project)?;
     add_field_features(project, &fields)?;
@@ -839,7 +886,8 @@ use scafra::test::TestApp;
 /// uses one.
 #[scafra::test]
 async fn {}(app: TestApp) {{
-    app.get("/no-such-page").await.assert_status(404);
+    // As a user who has signed in, so it is the same with `scafra add security`.
+    app.as_user("ada").get("/no-such-page").await.assert_status(404);
 }}
 "#,
         name.snake
@@ -883,6 +931,15 @@ mod tests {
             assert_eq!(plural(one), many);
             assert_eq!(singular(many), one);
         }
+    }
+
+    #[test]
+    fn a_table_is_found_in_a_migration() {
+        let sql = "-- Products\nCREATE TABLE IF NOT EXISTS \"products\" (id bigint);\ncreate table orders(id bigint);\n";
+        assert!(creates_table(sql, "products"));
+        assert!(creates_table(sql, "orders"));
+        assert!(!creates_table(sql, "order"));
+        assert!(!creates_table(sql, "product"));
     }
 
     #[test]

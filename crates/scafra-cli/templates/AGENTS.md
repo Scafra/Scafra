@@ -15,7 +15,7 @@ for Rust. Its documentation for you starts at
 | `scafra dev`, then `/_scafra` | the routes, components, settings and SQL of the application while it runs |
 | `scafra add <part>` | adds a login, mail, jobs, a cache and more. `scafra add --help` lists them |
 | `scafra generate resource product name:string price:i64` | a table with its routes and tests |
-| `scafra expand <name>` | the code that an attribute wrote |
+| `scafra expand` | the code that `#[scafra::main]` writes to connect the components |
 
 ## How the code is written
 
