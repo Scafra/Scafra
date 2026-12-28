@@ -558,7 +558,7 @@ impl Part {
             Self::Test => Recipe {
                 example: Some((
                     "src/tests.rs",
-                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\").get(\"/no-such-page\").await.assert_status(404);\n}\n",
+                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\")\n        .get(\"/no-such-page\")\n        .await\n        .assert_status(404);\n}\n",
                 )),
                 next: "Run it: scafra test",
                 ..Recipe::default()
@@ -1017,6 +1017,38 @@ mod tests {
             choose(false, &[Part::Mail], false, "").0.unwrap(),
             [Part::Mail]
         );
+    }
+
+    /// The CI that `scafra add github-actions` writes runs `cargo fmt --check`.
+    #[test]
+    fn the_examples_are_formatted() {
+        use std::process::{Command, Stdio};
+        for part in Part::value_variants() {
+            let Some((path, text)) = part.recipe().example else {
+                continue;
+            };
+            // `--check` succeeds with stdin even when it shows a change.
+            let mut rustfmt = Command::new("rustfmt")
+                .args(["--edition", "2021"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("rustfmt starts");
+            rustfmt
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            let output = rustfmt.wait_with_output().unwrap();
+            assert!(output.status.success(), "rustfmt failed for {path}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                text,
+                "{path} of `scafra add {}` is not formatted",
+                part.name()
+            );
+        }
     }
 
     #[test]
