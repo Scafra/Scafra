@@ -2,17 +2,150 @@
 
 ## 2.0.2
 
+Fixes found by people using 2.0.1, and the fixes the new CI checks found.
+Update with `cargo update`. The crates of 2.0.2 ask for each other at
+2.0.2, so update them together.
+
+**Security**
+
+- A web socket, a stream of events and a gRPC stream no longer act as their
+  user after the login has run out: the JWT `exp` (plus leeway), the end of a
+  session, or the expiry of an API key. `CurrentUser::current()` is `None`
+  from then on, and the connection is closed (`server.login_expiry: close`,
+  the default) or stays open without a user (`forget`). A tenant named by a
+  header or domain is not resolved for a login that ran out. A logout
+  elsewhere or changed roles do not end open work before the login runs out;
+  see the threat model. (#37)
+
 **Changed behaviour**
 
+- A connection over `server.max_connections` is answered `503 Service
+  Unavailable` with `Retry-After` and closed, instead of waiting unanswered
+  until a keep-alive connection closes. HTTP/2 without TLS gets GOAWAY
+  `REFUSED_STREAM`; with TLS the connection is closed without a handshake.
+  `server.max_connections` is now `10000` (was `1024`). Projects made by
+  `scafra new` before 2.0.2 write `max_connections: 1024` in
+  `application.yaml`: raise it or remove the line. On Linux Scafra warns and
+  admits fewer connections when `ulimit -n` is too low. New keys:
+  `server.reject_overflow` (`true`; `false` keeps the 2.0.1 behaviour),
+  `server.max_overflow_connections` (`128`),
+  `server.overflow_retry_after_seconds` (`1`),
+  `server.overflow_timeout_seconds` (`1`). (#45)
+- The listening sockets use `server.listen_backlog` (`4096`, 1–65535). 2.0.1
+  listened with 128, so with many clients connecting at once the first answer
+  came after a retry, about 2 seconds for 2,000 clients. Linux caps the value
+  at `net.core.somaxconn`, and a larger value is logged with the effective
+  one. (#45)
+- `./app --help`, `-h` and `help` in a web program print its commands and how
+  settings are written, and exit 0, instead of starting the server. So does a
+  command followed by `--help`, such as `./app migrate --help`, which used to
+  run the migrations. With `startup.reject_unknown_commands: none` the
+  arguments are left to the application, as before. (#33)
+- A plain `#[id]` on a column that the migrations give no default, identity,
+  integer type or trigger stops the build with SCF0301 and suggests
+  `#[id(assigned)]` (with the `uuid` feature for a `Uuid`). Before, SQLite
+  saved such rows with NULL as the key and `list` failed afterwards. An entity
+  that only reads such a table must now write `#[id(assigned)]` or
+  `unchecked`. (#36)
+- `#[authenticated]`, `#[roles]` and `#[scopes]` on a route stop the build
+  without the `security` feature. On a controller the application still
+  refuses to start. A library crate with such routes must turn on `security`
+  of its own `scafra` dependency to build by itself. (#23)
 - A function with `#[on_message]` whose call meets an open circuit no longer
-  uses its attempts: the message waits until the circuit lets a call through.
-  A test that expects such a message to become a dead letter, and then calls
+  uses its attempts: the message waits until the circuit lets a call through,
+  messages with the same key wait behind it in order, and other keys go on. A
+  test that expects such a message to become a dead letter, and then calls
   `app.settle()`, now waits for the circuit and fails after 30 seconds. Set
   `messaging.circuit_wait: false` for the old behaviour, or
-  `messaging.circuit_wait_limit_ms` to stop waiting after a while. An error of
-  your own made from `scafra::resilience::Rejected` must write
-  `#[error("{0}")]` instead of `#[error(transparent)]` for the open circuit to
-  be seen.
+  `messaging.circuit_wait_limit_ms` to stop waiting after a while. New keys
+  also `messaging.circuit_wait_max_ms` (`5000`) and `messaging.circuit_waiting`
+  (twice the `concurrency`). An error of your own made from
+  `scafra::resilience::Rejected` must write `#[error("{0}")]` instead of
+  `#[error(transparent)]` for the open circuit to be seen.
+  `ClientError::Rejected` now has the `Rejected` as its `source()`; its text is
+  unchanged. (#40)
+- A long request can lose its user in the middle when its login runs out
+  (#37).
+- `ServerConfig`, `MessagingSettings` and the other sections with new settings
+  have new fields. Code that builds one field by field must add
+  `..Default::default()`.
+
+**Fixed**
+
+- With the outbox and no broker, a message stays in `scafra_outbox` until
+  every `#[on_message]` function in the process has handled it, or it became a
+  dead letter. Before, it was removed when the memory broker received it, so a
+  stop or a crash lost it. After a restart such messages are sent again to
+  every function (at least once; use `once`). `messaging.memory_held` (`1000`)
+  and `messaging.memory_lease_ms` (`5000`) set the limit and the lease. (#35)
+- `scafra add` in a workspace member or an extension that inherits `scafra`
+  with `workspace = true` also writes the new crates in
+  `[workspace.dependencies]` of the root, with the same source as `scafra`, so
+  Cargo can read the manifest again. When the root cannot be changed, it stops
+  before it changes anything. (#31)
+- `scafra add actuator` removes the `/health` controller that
+  `scafra new --kind service` wrote, when it is unchanged, so the service
+  starts. If it was changed, the command says which route to remove.
+  `scafra explain SCF0120` describes the conflict. (#32)
+- `scafra add` checks every part before it writes a file. In the library of an
+  extension, parts with an example (`flags`, `graphql`, `languages`, `mcp`,
+  `ai`, `test`) stop with a message to run them in `example/`. (#47)
+- `scafra add test` no longer writes a second module `tests` when
+  `src/main.rs` has one inline or there is a `src/tests/` folder; the test goes
+  in `src/not_found_test.rs`. The test it writes is formatted as `cargo fmt`
+  writes it. (#46)
+- `CurrentUser::current()` and `Tenant::current()` are known inside
+  `Socket::open`, `LiveEvents::run` and `send`, and gRPC response streams.
+  New: `CurrentUser::with_expiry` and `CurrentUser::expires`. (#37)
+- `TestApp::with_tenant` works with `#[scafra::test(server)]`. (#38)
+- On SQLite, deleting or changing a row that an `on delete restrict` or
+  `on update restrict` reference still uses answers 409 `invalid_reference`
+  instead of 500. An error raised by a trigger of the application is
+  unchanged. (#39)
+- `Path<(A, B)>` on a route function stops the build when the tuple has
+  another number of values than the path has parameters; on a controller
+  route, when it has fewer than the controller path and the route path have
+  together. (#21)
+- A route return type that is not an answer, such as `Json<T>` without
+  `T: Serialize`, is named at the return type with the missing trait, before
+  Axum's `Handler<_, _>` message. (#22)
+- An unknown configuration key, and a value that breaks a rule such as
+  `server.timeout: 0`, name the file and line, such as `application.yaml:3`,
+  also for a value in a YAML flow mapping. `UnknownKey.source` can end in
+  `:line`. The answer of `POST /actuator/configuration/reload` names files
+  relative to the configuration folder; the log keeps the full path. (#19)
+- Debug builds of worker and cli programs show why startup failed, with its
+  causes. Release builds never show it. (#41)
+- An environment variable such as `SCAFRA_CLIENTS_LAGER_URL` for an entry that
+  a file names is refused with `did you mean SCAFRA_CLIENTS__LAGER__URL?`.
+  (#42)
+
+**Documentation**
+
+- `docs/configuration.md` describes `application.toml` and the order in which
+  files, profiles, imports, the environment and the command line win. (#34)
+- The guide shows how an error type with `#[derive(Problem)]` can be the error
+  of a `#[job]`: derive `thiserror::Error` as well. (#43)
+- The guide covers `#[derive(Row)]`, `Query<Page>`, `#[id(assigned)]` with the
+  `uuid` package, the import `scafra::web::{ETag, IfMatch}`,
+  `form.blank_field` and the addresses of versioned routes such as
+  `/api/v2/...`. (#44)
+- `scafra explain SCF0210` explains the message for a return type that is not
+  an answer. (#22)
+
+**CI**
+
+- Every part is added to every kind of `scafra new`, with `cargo metadata`
+  after each, and one project of each kind with many parts is built, tested
+  and started with the packaged crates. (#31, #32)
+
+**Known**
+
+- `Path<(A, B)>` on a controller route with more values than the controller
+  path and the route path have together still builds and answers 500: the
+  router may be nested under a prefix with more parameters. (#21)
+- An enum with only `#[derive(Problem)]` cannot be the error of a `#[job]`;
+  see the guide. (#43)
 
 ## 2.0.1
 

@@ -7,7 +7,7 @@ when the program is built: a missing component, an ambiguous one, a duplicate
 route or a misspelled qualifier stops the build with the file, the line and a
 suggestion.
 
-> **2.0** is the stable line, and 2.0.1 the newest release: 51 crates on
+> **2.0** is the stable line, and 2.0.2 the newest release: 51 crates on
 > [crates.io](https://crates.io/crates/scafra) and the command `scafra` for
 > Linux, macOS and Windows at the
 > [GitHub releases](https://github.com/Scafra/Scafra/releases/latest). The

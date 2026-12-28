@@ -1741,7 +1741,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "scafra"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "axum",
  "futures-util",
@@ -1770,7 +1770,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-ai"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-build"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1797,7 +1797,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-client"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "async-trait",
  "axum",
@@ -1816,7 +1816,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-config"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "inventory",
  "scafra-foundation",
@@ -1831,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "inventory",
  "scafra-foundation",
@@ -1842,7 +1842,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-data"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "async-trait",
  "form_urlencoded",
@@ -1861,14 +1861,14 @@ dependencies = [
 
 [[package]]
 name = "scafra-dev"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "scafra-foundation"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "inventory",
  "scafra-plan",
@@ -1883,7 +1883,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-jobs"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "async-trait",
  "chrono-tz",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-macros"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-openapi"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "axum",
  "inventory",
@@ -1924,7 +1924,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-plan"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -1934,7 +1934,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-security"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1949,7 +1949,7 @@ dependencies = [
 
 [[package]]
 name = "scafra-web"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "axum",
  "form_urlencoded",
