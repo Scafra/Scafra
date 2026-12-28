@@ -46,17 +46,18 @@ let config = ConfigLoader::new()
 ```
 
 `config_dir` requires an existing directory and reads only its conventional
-`application.yaml`, `application.yml`, and `application.properties` files.
+`application.yaml`, `application.yml`, `application.toml`, and
+`application.properties` files.
 Those files remain optional; an existing empty directory means defaults plus
 environment variables and explicit overrides. This is the documented policy
 for applications that intentionally select an empty configuration directory.
 Use no explicit selector for a configuration-free application that does not
 need a required directory.
 
-`file` requires an existing regular `.yaml`, `.yml`, or `.properties` file. It
-uses only that file as its base configuration source. If a profile is active,
-the conventional `application-<profile>.yaml`, `.yml`, and `.properties`
-files beside the selected file are then applied. A missing selected file,
+`file` requires an existing regular `.yaml`, `.yml`, `.toml`, or `.properties`
+file. It uses only that file as its base configuration source. If a profile is
+active, the conventional `application-<profile>.yaml`, `.yml`, `.toml`, and
+`.properties` files beside the selected file are then applied. A missing selected file,
 invalid path, unreadable file, or malformed contents fail loading; Scafra does
 not fall back to defaults or a convention-based directory.
 
@@ -124,13 +125,24 @@ select configuration when `SCAFRA_CONFIG_DIR` is set.
 
 ## Precedence and profiles
 
-Configuration merges in this order:
+Configuration merges in this order; a later source wins over an earlier one
+for each key it sets, and keeps the keys it does not set:
 
 1. Typed defaults
-2. Base YAML, YML, and properties files, in that order
-3. Profile YAML, YML, and properties files, in that order
-4. Sorted `SCAFRA_*` environment overrides
-5. `ConfigLoader::override_value` programmatic overrides
+2. Base files: `application.yaml`, `.yml`, `.toml`, and `.properties`, in that
+   order
+3. Profile files: `application-<profile>.yaml`, `.yml`, `.toml`, and
+   `.properties`, in that order, for each active profile in the order given
+4. The places that `scafra.import` names
+5. Sorted `SCAFRA_*` environment overrides
+6. Settings on the command line, such as `--server.port=9000`
+7. `ConfigLoader::override_value` programmatic overrides
+
+So when `application.yaml` and `application.toml` both set `server.port`, the
+TOML value wins, and `application.properties` wins over both. Any profile file,
+whatever its extension, wins over every base file. With
+`SCAFRA_PROFILE=prod,eu`, the files of `eu` win over those of `prod`. Keep each
+key in one file per profile to make this easy to read.
 
 `SCAFRA_PROFILE` selects the profile before files merge and overrides
 `scafra.profiles.active` in the base file. `ConfigLoader::profile` is the
@@ -149,6 +161,19 @@ server:
   timeout: 30
 security:
   enabled: true
+```
+
+The same file in TOML, as `application.toml`, has a table for each section:
+
+```toml
+[scafra.profiles]
+active = "production"
+
+[server]
+timeout = 30
+
+[security]
+enabled = true
 ```
 
 `application-production.yaml` can then override production-specific values.
