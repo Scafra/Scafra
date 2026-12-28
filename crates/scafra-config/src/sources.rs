@@ -777,14 +777,8 @@ impl ConfigLoader {
             };
             let found = unknown.len();
             find_unknown(&value, &name, self.capabilities, &mut unknown);
-            // A key in a flow mapping, such as `servr: {port: 1}`, has the
-            // line of its section.
             for key in &mut unknown[found..] {
-                let line = std::iter::successors(Some(key.key.as_str()), |key| {
-                    key.rsplit_once('.').map(|(section, _)| section)
-                })
-                .find_map(|key| line_of_key(&name, &text, key));
-                if let Some(line) = line {
+                if let Some(line) = line_of_key_or_section(&name, &text, &key.key) {
                     key.source = format!("{name}:{line}");
                 }
             }
@@ -1840,9 +1834,18 @@ fn file_with_line(source: &str, key: &str) -> Option<String> {
     Some(
         fs::read_to_string(path)
             .ok()
-            .and_then(|text| line_of_key(source, &text, key))
+            .and_then(|text| line_of_key_or_section(source, &text, key))
             .map_or_else(|| source.to_owned(), |line| format!("{source}:{line}")),
     )
+}
+
+/// The line of `key`, or of the nearest section above it: a key in a flow
+/// mapping, such as `desk: { people: 50 }`, has the line of its section.
+fn line_of_key_or_section(path: &str, text: &str, key: &str) -> Option<usize> {
+    std::iter::successors(Some(key), |key| {
+        key.rsplit_once('.').map(|(section, _)| section)
+    })
+    .find_map(|key| line_of_key(path, text, key))
 }
 
 // Profile selection is complete before profile-specific files are merged.

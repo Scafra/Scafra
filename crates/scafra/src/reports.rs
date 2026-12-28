@@ -47,7 +47,8 @@ pub(crate) fn register(context: &GraphContext, program: &'static Program) {
             let context = reloaded.upgrade();
             async move {
                 let context = context.ok_or("the application stops")?;
-                crate::reload::describe(crate::reload::reload_and_log(context).await)
+                let root = context.loader().configuration_root();
+                crate::reload::describe(crate::reload::reload_and_log(context).await, &root)
             }
         }),
     );
