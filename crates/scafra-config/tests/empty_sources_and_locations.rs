@@ -174,6 +174,95 @@ fn a_timeout_out_of_range_is_reported_with_the_name_in_the_file() {
 }
 
 #[test]
+fn a_value_out_of_range_names_the_line_of_the_file() {
+    let case = Case::new();
+    case.write("application.yaml", "# The server.\nserver:\n  timeout: 0\n");
+    let details = case.load().unwrap_err().report().join("\n");
+    assert!(
+        details.contains("`server.timeout` from `")
+            && details.contains("application.yaml:3`: must be between"),
+        "{details}"
+    );
+
+    let case = Case::new();
+    case.write("application.toml", "[server]\nport = 9001\ntimeout = 0\n");
+    let details = case.load().unwrap_err().report().join("\n");
+    assert!(details.contains("application.toml:3`"), "{details}");
+
+    // A profile file that sets the value is the one that is named.
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "scafra:\n  profiles:\n    active: dev\nserver:\n  timeout: 30\n",
+    );
+    case.write(
+        "application-dev.yaml",
+        "server:\n  port: 9002\n  timeout: 0\n",
+    );
+    let details = case.load().unwrap_err().report().join("\n");
+    assert!(details.contains("application-dev.yaml:3`"), "{details}");
+
+    // The environment is not a file and keeps the short form.
+    let mut case = Case::new();
+    case.variable("SERVER_TIMEOUT", "0");
+    let details = case.load().unwrap_err().report().join("\n");
+    assert!(
+        details.starts_with("server.timeout: must be between"),
+        "{details}"
+    );
+}
+
+#[test]
+fn an_unknown_key_names_the_line_of_the_file() {
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "# The server.\nserver:\n  port: 9001\n  potr: 1\nservr: {port: 1}\n",
+    );
+    let unknown = case.loader().framework().unknown_keys().unwrap();
+    let sources = unknown
+        .iter()
+        .map(|unknown| (unknown.key.as_str(), unknown.source.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(sources.len(), 2, "{sources:?}");
+    assert!(
+        sources[0].0 == "server.potr" && sources[0].1.ends_with("application.yaml:4"),
+        "{sources:?}"
+    );
+    // In a flow mapping, the line of the section.
+    assert!(
+        sources[1].0 == "servr.port" && sources[1].1.ends_with("application.yaml:5"),
+        "{sources:?}"
+    );
+    assert!(
+        unknown[0]
+            .to_string()
+            .contains("application.yaml:4` is unknown"),
+        "{}",
+        unknown[0]
+    );
+
+    let case = Case::new();
+    case.write("application.toml", "[server]\nport = 9001\npotr = 1\n");
+    let unknown = case.loader().framework().unknown_keys().unwrap();
+    assert!(
+        unknown[0].source.ends_with("application.toml:3"),
+        "{unknown:?}"
+    );
+
+    let case = Case::new();
+    case.write(
+        "application.properties",
+        "server.port=9001\nserver.potr=1\n",
+    );
+    let unknown = case.loader().framework().unknown_keys().unwrap();
+    assert!(
+        unknown[0].source.ends_with("application.properties:2"),
+        "{unknown:?}"
+    );
+}
+
+#[test]
 fn an_unknown_environment_variable_is_named_in_full() {
     let mut case = Case::new();
     let name = case.variable("SERVER_PROT", "9000");

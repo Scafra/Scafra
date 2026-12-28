@@ -472,7 +472,7 @@ impl ConfigLoader {
                 })
         };
         let config = decode_value::<T>(value.clone(), T::CONFIG_PREFIX, &origins)?;
-        check(&config)?;
+        check(&config, T::CONFIG_PREFIX, &origins)?;
         Ok((config, value))
     }
 
@@ -775,7 +775,19 @@ impl ConfigLoader {
             } else {
                 parse_document(file, &text)?
             };
+            let found = unknown.len();
             find_unknown(&value, &name, self.capabilities, &mut unknown);
+            // A key in a flow mapping, such as `servr: {port: 1}`, has the
+            // line of its section.
+            for key in &mut unknown[found..] {
+                let line = std::iter::successors(Some(key.key.as_str()), |key| {
+                    key.rsplit_once('.').map(|(section, _)| section)
+                })
+                .find_map(|key| line_of_key(&name, &text, key));
+                if let Some(line) = line {
+                    key.source = format!("{name}:{line}");
+                }
+            }
         }
         let mut merged = serde_yaml::Value::Mapping(serde_yaml::Mapping::new());
         lenient.merge_files(
@@ -925,8 +937,9 @@ impl ConfigLoader {
     {
         let mut loader = self.clone();
         loader.framework_configuration |= T::FRAMEWORK_CONFIGURATION;
-        let config = loader.load::<T>()?;
-        check(&config)?;
+        let (merged, origins, _) = loader.load_merged::<T>("")?;
+        let config = decode_value::<T>(merged, "", &origins)?;
+        check(&config, "", &origins)?;
         Ok(config)
     }
 
@@ -939,9 +952,10 @@ impl ConfigLoader {
     {
         let mut loader = self.clone();
         loader.framework_configuration |= T::FRAMEWORK_CONFIGURATION;
-        let (config, profile) = loader.load_with_profile::<T>()?;
-        check(&config)?;
-        Ok((config, profile))
+        let (merged, origins, profile) = loader.load_merged::<T>("")?;
+        let config = decode_value::<T>(merged, "", &origins)?;
+        check(&config, "", &origins)?;
+        Ok((config, profile.unwrap_or_else(|| "default".to_owned())))
     }
 
     fn merge_file(
@@ -1626,7 +1640,14 @@ fn append_config_path(parent_path: &str, segment: &str) -> String {
     }
 }
 
-fn check<T: Config>(config: &T) -> Result<(), ConfigError> {
+/// Validates a decoded value. A problem with a key that a file sets names the
+/// file and the line, such as `application.yaml:4`, as a value of the wrong
+/// type does. Other sources keep the form `server.port: must ...`.
+fn check<T: Config>(
+    config: &T,
+    prefix: &str,
+    origins: &BTreeMap<String, String>,
+) -> Result<(), ConfigError> {
     let Err(error) = config.validate() else {
         return Ok(());
     };
@@ -1637,10 +1658,33 @@ fn check<T: Config>(config: &T) -> Result<(), ConfigError> {
     Err(ConfigError::Validation(
         problems
             .iter()
-            .map(|problem| format!("{}: {}", problem.field, problem.message))
+            .map(|problem| {
+                // A section names its fields with or without its prefix.
+                let key = if prefix.is_empty() || problem.field.starts_with(&format!("{prefix}.")) {
+                    problem.field.to_owned()
+                } else {
+                    format!("{prefix}.{}", problem.field)
+                };
+                match origin_of(origins, &key).and_then(|source| file_with_line(source, &key)) {
+                    Some(file) => format!("`{}` from `{file}`: {}", problem.field, problem.message),
+                    None => format!("{}: {}", problem.field, problem.message),
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n"),
     ))
+}
+
+/// The source of `key`, or of the nearest section above it that one source set.
+fn origin_of<'a>(origins: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    origins
+        .iter()
+        .filter(|(origin, _)| {
+            key.strip_prefix(origin.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        })
+        .max_by_key(|(origin, _)| origin.len())
+        .map(|(_, source)| source.as_str())
 }
 
 /// Decodes a value and reports every key that has a problem.
@@ -1695,11 +1739,7 @@ where
             .filter(|expected| !expected.is_empty())
             .unwrap_or("a valid value")
             .to_owned();
-        let source = origins
-            .iter()
-            .filter(|(origin, _)| **origin == key || key.starts_with(&format!("{origin}.")))
-            .max_by_key(|(origin, _)| origin.len())
-            .map(|(_, source)| with_line(source, &key));
+        let source = origin_of(origins, &key).map(|source| with_line(source, &key));
         problems.push(ConfigProblem {
             key,
             source,
@@ -1725,6 +1765,12 @@ where
 /// editor can open it there. Other sources, such as `environment`, stay as
 /// they are.
 fn with_line(source: &str, key: &str) -> String {
+    file_with_line(source, key).unwrap_or_else(|| source.to_owned())
+}
+
+/// `application.yaml:4`, or `application.yaml` when the line is not found.
+/// `None` when `source` is not a configuration file.
+fn file_with_line(source: &str, key: &str) -> Option<String> {
     let path = Path::new(source);
     let is_file = path
         .extension()
@@ -1732,12 +1778,14 @@ fn with_line(source: &str, key: &str) -> String {
         .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension))
         && path.is_file();
     if !is_file {
-        return source.to_owned();
+        return None;
     }
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| line_of_key(source, &text, key))
-        .map_or_else(|| source.to_owned(), |line| format!("{source}:{line}"))
+    Some(
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|text| line_of_key(source, &text, key))
+            .map_or_else(|| source.to_owned(), |line| format!("{source}:{line}")),
+    )
 }
 
 // Profile selection is complete before profile-specific files are merged.
