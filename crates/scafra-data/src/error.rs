@@ -90,6 +90,9 @@ impl From<sqlx::Error> for DataError {
             sqlx::Error::Database(database) => {
                 use sqlx::error::ErrorKind;
                 let constraint = database.constraint().map(str::to_owned);
+                if is_sqlite_restrict(database.as_ref()) {
+                    return Self::InvalidReference { constraint };
+                }
                 match database.kind() {
                     ErrorKind::UniqueViolation => Self::Conflict { constraint },
                     ErrorKind::ForeignKeyViolation => Self::InvalidReference { constraint },
@@ -102,6 +105,24 @@ impl From<sqlx::Error> for DataError {
             _ => Self::Database(error),
         }
     }
+}
+
+/// SQLite carries out `on delete restrict` and `on update restrict` as a
+/// trigger, so the error has the code of a trigger, 1811, not the 787 of a
+/// foreign key. Only the text, which SQLite sets itself, tells it apart from
+/// a `raise` in a trigger of the application; that one stays a database error.
+#[cfg(feature = "sqlite")]
+fn is_sqlite_restrict(database: &dyn sqlx::error::DatabaseError) -> bool {
+    database
+        .try_downcast_ref::<sqlx::sqlite::SqliteError>()
+        .is_some()
+        && database.code().as_deref() == Some("1811")
+        && database.message() == "FOREIGN KEY constraint failed"
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn is_sqlite_restrict(_: &dyn sqlx::error::DatabaseError) -> bool {
+    false
 }
 
 impl DataError {
@@ -331,5 +352,69 @@ mod tests {
             assert!(!answered.contains("orders"), "{answered}");
         }
         super::log_error_detail(cfg!(debug_assertions));
+    }
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod sqlite_tests {
+    use super::DataError;
+
+    /// A parent with a child whose reference is `on delete restrict`, and a
+    /// trigger of the application that refuses a name.
+    async fn database() -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .expect("an in-memory database opens");
+        for statement in [
+            "create table parent (id integer primary key, name text not null)",
+            "create table child (id integer primary key, \
+             parent_id integer not null references parent (id) on delete restrict)",
+            "create trigger no_admin before insert on parent when new.name = 'admin' \
+             begin select raise(abort, 'the name is reserved'); end",
+            "insert into parent (id, name) values (1, 'a')",
+            "insert into child (id, parent_id) values (1, 1)",
+        ] {
+            sqlx::query(statement)
+                .execute(&pool)
+                .await
+                .expect("the schema is created");
+        }
+        pool
+    }
+
+    #[tokio::test]
+    async fn deleting_a_row_that_a_restrict_reference_uses_is_an_invalid_reference() {
+        let pool = database().await;
+        let error = sqlx::query("delete from parent where id = 1")
+            .execute(&pool)
+            .await
+            .expect_err("the child still uses the parent");
+        let error = DataError::from(error);
+        assert!(
+            matches!(error, DataError::InvalidReference { .. }),
+            "{error:?}"
+        );
+        let problem = error.problem();
+        assert_eq!(
+            (problem.status, problem.code.as_str()),
+            (409, "invalid_reference")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_trigger_of_the_application_stays_a_database_error() {
+        let pool = database().await;
+        let error = sqlx::query("insert into parent (id, name) values (2, 'admin')")
+            .execute(&pool)
+            .await
+            .expect_err("the trigger refuses the name");
+        let error = DataError::from(error);
+        let DataError::Database(sqlx::Error::Database(database)) = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(database.code().as_deref(), Some("1811"));
+        assert_eq!(error.problem().status, 500);
     }
 }
