@@ -623,7 +623,7 @@ where
         _ => options.connection.clone(),
     };
     let overflow = overflow.unwrap_or(match &supplied_router {
-        Some(ApplicationRouter::Finalized(router)) => router.overflow,
+        Some(ApplicationRouter::Finalized(router)) => router.overflow.clone(),
         _ => crate::OverflowOptions::default(),
     });
     let router = match supplied_router {
@@ -663,7 +663,7 @@ pub async fn serve_finalized_listener_with_shutdown<F>(
 where
     F: Future<Output = ShutdownReason> + Send + 'static,
 {
-    let (connection, overflow) = (router.connection.clone(), router.overflow);
+    let (connection, overflow) = (router.connection.clone(), router.overflow.clone());
     crate::connection::serve(
         listener,
         router.into_router(),

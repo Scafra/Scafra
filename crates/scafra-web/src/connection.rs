@@ -85,13 +85,16 @@ impl ConnectionOptions {
 /// What the managed server does with a connection over
 /// [`ConnectionOptions::max_connections`].
 ///
-/// Start from [`OverflowOptions::default`] and change the fields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Start from [`OverflowOptions::default`] and change the fields. A
+/// [`crate::FinalizedRouter`] takes them with `with_overflow`; the serving
+/// functions without one use the default.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OverflowOptions {
     /// Answers `503 Service Unavailable` with `Retry-After` and closes the
-    /// connection. `false` leaves it waiting in the backlog of the system until
-    /// a connection is closed.
+    /// connection; with TLS it is closed without a handshake. `false` leaves it
+    /// waiting in the backlog of the system until a connection is closed, as
+    /// in 2.0.1.
     pub reject: bool,
     /// How many connections over the limit can be answered at once. Those over
     /// this are closed at once without an answer.
@@ -139,6 +142,11 @@ async fn open_file_limit() -> Option<u64> {
         return None;
     }
     let limits = tokio::fs::read_to_string("/proc/self/limits").await.ok()?;
+    soft_open_file_limit(&limits)
+}
+
+/// The soft limit in the text of `/proc/self/limits`.
+fn soft_open_file_limit(limits: &str) -> Option<u64> {
     let line = limits
         .lines()
         .find_map(|line| line.strip_prefix("Max open files"))?;
@@ -415,18 +423,27 @@ where
 {
     options.validate()?;
     overflow.validate()?;
-    let open_files = open_file_limit().await;
-    let reserved = if overflow.reject {
-        overflow.max_connections
+    // A TLS handshake costs more than the answer is worth: over the limit the
+    // client is closed at once and sees an error instead of waiting.
+    #[cfg(feature = "tls")]
+    let encrypted = options.tls.is_some();
+    #[cfg(not(feature = "tls"))]
+    let encrypted = false;
+    // Without an answer to overflow the admission stays as in 2.0.1.
+    let max_connections = if overflow.reject {
+        let answered = if encrypted {
+            0
+        } else {
+            overflow.max_connections
+        };
+        admitted(options.max_connections, answered, open_file_limit().await)
     } else {
-        0
+        options.max_connections
     };
-    let max_connections = admitted(options.max_connections, reserved, open_files);
     if max_connections < options.max_connections {
         scafra_foundation::warn!(
             configured = options.max_connections,
             admitted = max_connections,
-            open_files = open_files.unwrap_or_default(),
             "the process may open fewer files than server.max_connections needs; raise the limit (ulimit -n, LimitNOFILE) or lower server.max_connections"
         );
         // HTTP/3 shares the admitted capacity.
@@ -497,18 +514,14 @@ where
                 let Some(permit) = permit.or_else(|| Arc::clone(&capacity).try_acquire_owned().ok()) else {
                     if overflow_reported.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
                         overflow_reported = Some(Instant::now());
-                        scafra_foundation::warn!(max_connections, "server.max_connections are open; connections over it are answered with 503");
+                        let answer = if encrypted { "closed" } else { "answered with 503" };
+                        scafra_foundation::warn!(max_connections, answer, "server.max_connections are open; connections over it are refused");
                     }
                     while refusals.try_join_next().is_some() {}
-                    // A TLS handshake costs more than the answer is worth: the
-                    // client is closed at once and sees an error instead of waiting.
-                    #[cfg(feature = "tls")]
-                    let encrypted = options.tls.is_some();
-                    #[cfg(not(feature = "tls"))]
-                    let encrypted = false;
                     if !encrypted && refusals.len() < overflow.max_connections {
+                        let (timeout, retry_after) = (overflow.timeout, overflow.retry_after);
                         refusals.spawn(async move {
-                            let _ = tokio::time::timeout(overflow.timeout, refuse(stream, overflow.retry_after)).await;
+                            let _ = tokio::time::timeout(timeout, refuse(stream, retry_after)).await;
                         });
                     }
                     continue;
@@ -617,9 +630,22 @@ mod tests {
         assert_eq!(admitted(1, 128, Some(1024)), 1);
     }
 
+    #[test]
+    fn the_soft_open_file_limit_is_read_from_proc_limits() {
+        let limits =
+            "Limit                     Soft Limit           Hard Limit           Units     \n\
+            Max processes             127368               127368               processes \n\
+            Max open files            1024                 524288               files     \n";
+        assert_eq!(super::soft_open_file_limit(limits), Some(1024));
+        let unlimited =
+            "Max open files            unlimited            unlimited            files     \n";
+        assert_eq!(super::soft_open_file_limit(unlimited), None);
+        assert_eq!(super::soft_open_file_limit(""), None);
+    }
+
     #[tokio::test]
-    async fn the_open_file_limit_is_a_number_of_files() {
-        // Other systems, or `unlimited`, give none.
+    async fn the_open_file_limit_is_read_on_linux() {
+        // Other systems give none.
         if let Some(limit) = super::open_file_limit().await {
             assert!(cfg!(target_os = "linux") && limit > 0);
         }

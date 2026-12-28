@@ -93,7 +93,13 @@ fn managed_router(
         },
         ..Default::default()
     };
+    let mut overflow = scafra_web::OverflowOptions::default();
+    overflow.reject = config.server.reject_overflow;
+    overflow.max_connections = config.server.max_overflow_connections;
+    overflow.retry_after = Duration::from_secs(config.server.overflow_retry_after_seconds);
+    overflow.timeout = Duration::from_secs(config.server.overflow_timeout_seconds);
     scafra_web::finish_managed_router(prepared.router, &[], &options)
+        .map(|router| router.with_overflow(overflow))
         .map_err(|_| BootUiPolicyError::InvalidServerConfiguration)
 }
 

@@ -27,8 +27,9 @@ pub struct ServerConfig {
     /// How many clients can be connected.
     pub max_connections: usize,
     /// Whether a connection over `max_connections` is answered with `503` and
-    /// closed. `false` leaves it waiting in the backlog of the system until a
-    /// connection is closed, as in 2.0.1.
+    /// closed; with TLS it is closed without a handshake. `false` leaves it
+    /// waiting in the backlog of the system until a connection is closed, as
+    /// in 2.0.1.
     pub reject_overflow: bool,
     /// How many connections over `max_connections` can be answered at once.
     /// Those over this are closed without an answer.

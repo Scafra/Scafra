@@ -570,14 +570,40 @@ async fn a_connection_over_the_limit_is_answered_503_and_closed_at_once() {
     assert!(answer.ends_with("\r\n\r\n"), "{answer}");
     // A slot that is freed is used again.
     drop(first);
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    let answer = tcp(
-        address,
-        b"GET /peer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-    )
-    .await;
-    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    // The slot is free once the server has seen the close.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let answer = tcp(
+            address,
+            b"GET /peer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        if answer.starts_with("HTTP/1.1 200") {
+            break;
+        }
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(std::time::Instant::now() < deadline, "the slot stays taken");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     drop(second);
+    tx.send(ShutdownReason::ApplicationRequest).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn the_503_survives_a_body_that_is_never_read() {
+    let mut options = RouterOptions::default();
+    options.connection.max_connections = 1;
+    let (address, tx, server) = start(options, routes()).await;
+    let occupied = occupy(address).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut request =
+        b"POST /raw HTTP/1.1\r\nHost: localhost\r\nContent-Length: 40000\r\n\r\n".to_vec();
+    request.extend(std::iter::repeat_n(b'x', 40000));
+    // Unread bytes at close would reset the connection and lose the answer.
+    let answer = tcp_refused(address, request).await;
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    drop(occupied);
     tx.send(ShutdownReason::ApplicationRequest).unwrap();
     server.await.unwrap().unwrap();
 }
