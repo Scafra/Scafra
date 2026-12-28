@@ -305,6 +305,15 @@ mod profile_tests {
             from_file.problems[0].contains("SCAFRA_PROFILE=production"),
             "{from_file:?}"
         );
+        // Both ways out: the variable, and the key.
+        assert!(
+            from_file.problems[0].contains("SCAFRA_PROFILE=dev"),
+            "{from_file:?}"
+        );
+        assert!(
+            from_file.problems[0].contains("startup.allow_development_profile_in_release: true"),
+            "{from_file:?}"
+        );
         let from_run = check_profiles(&chosen, &defaults(), true);
         assert!(from_run.problems.is_empty(), "{from_run:?}");
         assert_eq!(from_run.warnings.len(), 1, "{from_run:?}");

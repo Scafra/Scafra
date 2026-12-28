@@ -605,17 +605,33 @@ pub struct StartupConfig {
     /// `SCAFRA_PROFILE=prodution`, is reported at startup.
     #[serde(default = "default_true")]
     pub warn_missing_profile_file: bool,
-    /// Whether a web program stops when its first argument is no command it
-    /// knows, such as `migrere`, instead of starting the server. `false` leaves
-    /// such arguments to the application, through `scafra::arguments()`.
-    #[serde(default = "default_true")]
-    pub reject_unknown_commands: bool,
+    /// Which first arguments of a web program stop it, instead of starting
+    /// the server. The others are left to the application, through
+    /// `scafra::arguments()`.
+    #[serde(default)]
+    pub reject_unknown_commands: UnknownCommands,
     /// Whether variables that Kubernetes makes for a service, such as
     /// `SCAFRA_PORT=tcp://…` or `SCAFRA_SERVICE_HOST`, are left out instead of
     /// being reported as unknown settings. Read from the files, before the
     /// environment.
     #[serde(default = "default_true")]
     pub ignore_service_link_variables: bool,
+}
+
+/// Which first arguments of a web program that are no command stop it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum UnknownCommands {
+    /// One that looks like a misspelled command, such as `migrere` or
+    /// `Migrate` for `migrate`.
+    #[default]
+    Typos,
+    /// Every one. Options, which start with `-`, are never checked.
+    All,
+    /// None: every argument is left to the application.
+    None,
 }
 
 impl Default for StartupConfig {
@@ -625,7 +641,7 @@ impl Default for StartupConfig {
             show_config: true,
             allow_development_profile_in_release: false,
             warn_missing_profile_file: true,
-            reject_unknown_commands: true,
+            reject_unknown_commands: UnknownCommands::Typos,
             ignore_service_link_variables: true,
         }
     }

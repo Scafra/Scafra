@@ -1,6 +1,6 @@
 //! Empty files and sections, and where a reported problem is.
 
-use scafra_config::{ConfigError, ConfigLoader, ScafraConfig};
+use scafra_config::{ConfigError, ConfigLoader, ScafraConfig, UnknownCommands};
 use std::{
     fs,
     path::PathBuf,
@@ -236,7 +236,10 @@ fn the_new_startup_and_data_keys_have_safe_defaults_and_can_be_set() {
     let config = case.load().unwrap();
     assert!(!config.startup.allow_development_profile_in_release);
     assert!(config.startup.warn_missing_profile_file);
-    assert!(config.startup.reject_unknown_commands);
+    assert_eq!(
+        config.startup.reject_unknown_commands,
+        UnknownCommands::Typos
+    );
     assert!(config.startup.ignore_service_link_variables);
     #[cfg(feature = "data")]
     {
@@ -246,7 +249,7 @@ fn the_new_startup_and_data_keys_have_safe_defaults_and_can_be_set() {
 
     let case = Case::new();
     let mut text = String::from(
-        "startup:\n  allow_development_profile_in_release: true\n  warn_missing_profile_file: false\n  reject_unknown_commands: false\n  ignore_service_link_variables: false\n",
+        "startup:\n  allow_development_profile_in_release: true\n  warn_missing_profile_file: false\n  reject_unknown_commands: all\n  ignore_service_link_variables: false\n",
     );
     if cfg!(feature = "data") {
         text.push_str("data:\n  log_error_detail: false\n");
@@ -255,8 +258,27 @@ fn the_new_startup_and_data_keys_have_safe_defaults_and_can_be_set() {
     let config = case.load().unwrap();
     assert!(config.startup.allow_development_profile_in_release);
     assert!(!config.startup.warn_missing_profile_file);
-    assert!(!config.startup.reject_unknown_commands);
+    assert_eq!(config.startup.reject_unknown_commands, UnknownCommands::All);
     assert!(!config.startup.ignore_service_link_variables);
     #[cfg(feature = "data")]
     assert!(!config.data.logs_error_detail());
+}
+
+#[test]
+fn reject_unknown_commands_reads_none() {
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "startup:\n  reject_unknown_commands: none\n",
+    );
+    assert_eq!(
+        case.load().unwrap().startup.reject_unknown_commands,
+        UnknownCommands::None
+    );
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "startup:\n  reject_unknown_commands: false\n",
+    );
+    assert!(case.load().is_err());
 }
