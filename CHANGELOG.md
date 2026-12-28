@@ -20,6 +20,11 @@ application, except as said under **Changed behaviour**.
   looks like a misspelled command, such as `migrere`, instead of starting the
   server. Other arguments still reach the application.
   `startup.reject_unknown_commands` is `typos` (default), `all` or `none`.
+- `StartupConfig` and `DataConfig` of `scafra-config` have new fields for
+  the new settings. Code that builds one of them field by field must add
+  `..Default::default()`; reading the configuration is not affected. The
+  sections of the configuration become `#[non_exhaustive]` in 3.0, so that a
+  new setting breaks nothing.
 
 **Fixed**
 
