@@ -87,6 +87,19 @@ mod tests {
         asks.await.assert_status(403);
     }
 
+    /// Over a port, the company of a test user travels with its name.
+    #[scafra::test(server)]
+    async fn a_company_is_known_over_a_port(app: TestApp) {
+        let north = app.as_user("ada").with_tenant("north");
+        let wish = json!({ "id": 0, "text": "a bike" });
+        north.post("/wishes").json(&wish).await.assert_status(201);
+        let seen = north.get("/wishes").await.assert_status(200);
+        assert_eq!(seen.json::<Slice<Wish>>().items.len(), 1);
+        let south = app.as_user("bob").with_tenant("south");
+        let seen = south.get("/wishes").await.assert_status(200);
+        assert_eq!(seen.json::<Slice<Wish>>().items.len(), 0);
+    }
+
     /// The function has no argument for the company, so nobody would notice in
     /// a review that its results are different for each.
     #[scafra::test]

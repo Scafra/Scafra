@@ -636,7 +636,7 @@ const TEST_USER: &str = "x-scafra-test-user";
 
 /// Header values cannot hold every name, so the bytes are written as hex.
 fn encode(user: &crate::web::TestUser) -> Vec<u8> {
-    serde_json::json!([user.name, user.roles, user.scopes])
+    serde_json::json!([user.name, user.roles, user.scopes, user.tenant])
         .to_string()
         .bytes()
         .flat_map(|byte| format!("{byte:02x}").into_bytes())
@@ -649,10 +649,13 @@ fn decode(value: &header::HeaderValue) -> Option<crate::web::TestUser> {
         .step_by(2)
         .map(|index| u8::from_str_radix(text.get(index..index + 2)?, 16).ok())
         .collect::<Option<Vec<_>>>()?;
-    let (name, roles, scopes) = serde_json::from_slice(&bytes).ok()?;
-    let mut user = crate::web::TestUser::default();
-    (user.name, user.roles, user.scopes) = (name, roles, scopes);
-    Some(user)
+    let (name, roles, scopes, tenant) = serde_json::from_slice(&bytes).ok()?;
+    Some(crate::web::TestUser {
+        name,
+        roles,
+        scopes,
+        tenant,
+    })
 }
 
 /// Reads the user of a test in front of the application.
@@ -856,4 +859,25 @@ pub async fn start<R: AsyncResourceSet>(
         return app.with_contract();
     }
     app
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_test_user_crosses_a_port_whole() {
+        let user = crate::web::TestUser {
+            name: "ådå \"x\"".to_owned(),
+            roles: vec!["clerk".to_owned()],
+            scopes: vec!["orders:read".to_owned()],
+            tenant: Some("north".to_owned()),
+        };
+        let value = header::HeaderValue::from_bytes(&encode(&user)).expect("a header");
+        let read = decode(&value).expect("a user");
+        assert_eq!(
+            (read.name, read.roles, read.scopes, read.tenant),
+            (user.name, user.roles, user.scopes, user.tenant)
+        );
+    }
 }
