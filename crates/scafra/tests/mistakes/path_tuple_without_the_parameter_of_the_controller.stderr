@@ -1,0 +1,6 @@
+error[E0080]: evaluation panicked: `Path` reads 1 value, but the path of the controller and `/lines/{line}` have more parameters; take one value for each `{name}` of both
+                help: `scafra explain SCF0211` tells more
+ --> tests/mistakes/path_tuple_without_the_parameter_of_the_controller.rs:9:41
+  |
+9 |     async fn line(&self, Path((line,)): Path<(u64,)>) -> String {
+  |                                         ^^^^ evaluation of `_` failed here

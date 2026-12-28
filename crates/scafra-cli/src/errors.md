@@ -224,7 +224,10 @@ other arguments are read from the request.
 ## SCF0211 A controller is not written correctly
 
 `#[controller("/orders")]` belongs on a struct, and `#[routes]` on its `impl`
-block. Handlers are async and take `&self` first.
+block. Handlers are async and take `&self` first. `Path<(A, B)>` takes one
+value for each parameter of the controller path and of the route path; the
+build stops when it has fewer. A router that nests the controller under a path
+with parameters adds them, so more values are left to the request.
 
 ## SCF0212 The access to a route is not written correctly
 

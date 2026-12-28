@@ -1,0 +1,6 @@
+error: `Path` reads 1 value, but `/{order}/lines/{line}` has 2 parameters; take one value for each `{name}` of the path and of the controller
+         help: `scafra explain SCF0211` tells more
+  --> tests/ui/routes_tuple_with_fewer_values_than_parameters.rs:10:42
+   |
+10 |     async fn line(&self, Path((order,)): Path<(u64,)>) -> String {
+   |                                          ^^^^^^^^^^^^

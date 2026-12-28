@@ -139,6 +139,11 @@ pub(crate) fn expand_routes(
             };
             let routing_function = route.method_ident();
             let path_literal = &route.path;
+            descriptions.push(crate::route::check_controller_path_parameters(
+                &prefix,
+                path_literal,
+                &types,
+            )?);
             let http_method_literal = route.method_literal();
             let authorization = quote! {
                 ::scafra::web::RouteAuthorizationMetadata {

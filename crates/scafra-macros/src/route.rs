@@ -1,7 +1,7 @@
 //! Parts shared by controller routes and route functions.
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::{
     ext::IdentExt,
     parse::{Parse, ParseStream},
@@ -609,7 +609,8 @@ fn is_path_extractor(ty: &Type) -> bool {
     })
 }
 
-/// A route function takes `Path` but its path has no `{name}`. The whole
+/// A route function takes `Path` but its path has no `{name}`, or a tuple
+/// with another number of values than the path has parameters. The whole
 /// path is known here, since a route function has no controller prefix, so
 /// the request would always fail.
 pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> Result<()> {
@@ -617,7 +618,7 @@ pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> R
         return Ok(());
     };
     let Some(path) = paths.iter().find(|path| !path.value().contains('{')) else {
-        return Ok(());
+        return check_tuple_length(paths, extractor);
     };
     let written = path.value();
     let example = format!("{}/{{id}}", written.trim_end_matches('/'));
@@ -627,6 +628,128 @@ pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> R
             "`Path` reads a parameter of the route path, but `{written}` has none; write it in braces, for example `\"{example}\"`"
         ),
     ))
+}
+
+/// Axum gives a tuple only as many parameters as the path has, and answers
+/// 500 otherwise.
+fn check_tuple_length(paths: &[LitStr], extractor: &Type) -> Result<()> {
+    let Some(length) = path_tuple_length(extractor) else {
+        return Ok(());
+    };
+    for path in paths {
+        let written = path.value();
+        let count = parameter_count(&written);
+        if count != length {
+            return Err(Error::new_spanned(
+                extractor,
+                format!(
+                    "`Path` reads {}, but `{written}` has {}; take one value for each `{{name}}` of the path",
+                    counted(length, "value"),
+                    counted(count, "parameter"),
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The same for a route of a controller, whose path follows the prefix of the
+/// controller. The prefix may have parameters too, and a router that nests
+/// the controller may add more, so only a tuple with fewer values than the
+/// prefix and the route path have together is certainly wrong. The prefix is
+/// known only to the compiler, so that part is a constant that fails.
+pub(crate) fn check_controller_path_parameters(
+    prefix: &TokenStream,
+    path: &LitStr,
+    extractors: &[&Type],
+) -> Result<TokenStream> {
+    let Some((extractor, length)) = extractors
+        .iter()
+        .find(|ty| is_path_extractor(ty))
+        .and_then(|ty| Some((*ty, path_tuple_length(ty)?)))
+    else {
+        return Ok(TokenStream::new());
+    };
+    let written = path.value();
+    let count = parameter_count(&written);
+    if count > length {
+        return Err(Error::new_spanned(
+            extractor,
+            format!(
+                "`Path` reads {}, but `{written}` has {}; take one value for each `{{name}}` of the path and of the controller",
+                counted(length, "value"),
+                counted(count, "parameter"),
+            ),
+        ));
+    }
+    // The route path has `count` parameters; the prefix may have the rest.
+    let remaining = length - count;
+    let message = scafra_build::with_code(
+        "SCF0211",
+        format!(
+            "`Path` reads {}, but the path of the controller and `{written}` have more parameters; take one value for each `{{name}}` of both",
+            counted(length, "value"),
+        ),
+    );
+    Ok(quote_spanned! {extractor.span()=>
+        #[allow(clippy::all)]
+        const _: () = {
+            const PREFIX: &[u8] = #prefix.as_bytes();
+            let mut parameters = 0usize;
+            let mut index = 0usize;
+            while index < PREFIX.len() {
+                if PREFIX[index] == b'{' {
+                    if index + 1 < PREFIX.len() && PREFIX[index + 1] == b'{' {
+                        index += 1;
+                    } else {
+                        parameters += 1;
+                    }
+                }
+                index += 1;
+            }
+            if parameters > #remaining {
+                ::core::panic!("{}", #message);
+            }
+        };
+    })
+}
+
+/// The number of values of `Path<(A, B)>`. A struct or a single value does
+/// not say how many parameters it reads, so it is left to Axum.
+fn path_tuple_length(ty: &Type) -> Option<usize> {
+    let segment = last_segment(ty).filter(|_| is_path_extractor(ty))?;
+    let mut inner = first_type_argument(segment)?;
+    while let Type::Group(group) = inner {
+        inner = &group.elem;
+    }
+    match inner {
+        Type::Tuple(tuple) if !tuple.elems.is_empty() => Some(tuple.elems.len()),
+        _ => None,
+    }
+}
+
+/// `{name}` and `{*rest}` are parameters, as Axum reads them; `{{` is a brace.
+fn parameter_count(path: &str) -> usize {
+    let mut count = 0;
+    let mut characters = path.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '{' {
+            if characters.peek() == Some(&'{') {
+                characters.next();
+            } else {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 /// `impl Trait` and `Self` cannot be written outside the function.
@@ -771,5 +894,29 @@ impl RoutePolicyArgs {
                 required_scopes: &[#(#scopes),*],
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameters_are_counted_as_axum_reads_them() {
+        assert_eq!(parameter_count("/orders"), 0);
+        assert_eq!(parameter_count("/orders/{id}/lines/{line}"), 2);
+        assert_eq!(parameter_count("/files/{name}/{*rest}"), 2);
+        assert_eq!(parameter_count("/{{literal}}/{id}"), 1);
+    }
+
+    #[test]
+    fn only_a_tuple_in_path_says_how_many_values_it_reads() {
+        let length = |ty: &str| path_tuple_length(&syn::parse_str(ty).unwrap());
+        assert_eq!(length("Path<(u64, String)>"), Some(2));
+        assert_eq!(length("axum::extract::Path<(u64,)>"), Some(1));
+        assert_eq!(length("Path<u64>"), None);
+        assert_eq!(length("Path<OrderLine>"), None);
+        assert_eq!(length("Path<()>"), None);
+        assert_eq!(length("Query<(u64, u64)>"), None);
     }
 }
