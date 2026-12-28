@@ -112,9 +112,11 @@ pub(crate) fn expand_route(
     let injected_types = injected.iter().map(|(_, ty)| *ty);
     let extracted_names = extracted.iter().map(|(name, _)| *name);
     let extracted_types = extracted.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
+    crate::route::check_extractor_order(&extracted_types)?;
     let controller = quote!(concat!(module_path!(), "::", stringify!(#name)));
     let prefix = quote!("");
     let policy = attributes.policy.to_tokens();
+    let require_security = attributes.policy.require_security();
     let layers = attributes
         .layers
         .iter()
@@ -131,6 +133,16 @@ pub(crate) fn expand_route(
     } else {
         &attributes.versions
     };
+    let paths = attributes
+        .routes
+        .iter()
+        .flat_map(|route| {
+            versions
+                .iter()
+                .map(move |version| route.in_version(*version).path)
+        })
+        .collect::<Vec<_>>();
+    crate::route::check_path_parameters(&paths, &extracted_types)?;
     for (written, version) in attributes
         .routes
         .iter()
@@ -196,6 +208,7 @@ pub(crate) fn expand_route(
         #[allow(clippy::too_many_arguments)]
         #input
         #qualifiers
+        #require_security
 
         #[doc(hidden)]
         #[allow(private_interfaces, non_snake_case, dead_code, clippy::all)]

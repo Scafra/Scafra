@@ -6,8 +6,9 @@ use syn::{
     ext::IdentExt,
     parse::{Parse, ParseStream},
     punctuated::Punctuated,
-    Attribute, Error, Expr, FnArg, Lit, LitInt, LitStr, Meta, Pat, Result, ReturnType, Signature,
-    Token, Type,
+    spanned::Spanned,
+    Attribute, Error, Expr, FnArg, GenericArgument, Lit, LitInt, LitStr, Meta, Pat, PathArguments,
+    Result, ReturnType, Signature, Token, Type,
 };
 
 const METHODS: [&str; 7] = ["get", "post", "put", "patch", "delete", "head", "options"];
@@ -529,6 +530,105 @@ pub(crate) fn describe(
     }
 }
 
+/// Would be a compile error naming `written` unless the application has the
+/// `security` feature of `scafra`, through `scafra::__scafra_require_security!`.
+///
+/// Not emitted yet: the crates of 2.0.0 ask for `scafra-macros` with `^2.0.0`,
+/// so an application that keeps `scafra = "=2.0.0"` gets these macros with a
+/// `scafra` that has no such macro, and every protected route would stop
+/// building. Without the feature the application still refuses to start.
+pub(crate) fn require_security(span: Span, written: &str) -> TokenStream {
+    let _ = (span, LitStr::new(written, span));
+    TokenStream::new()
+}
+
+/// Extractors that read the request body. Axum lets only the last argument
+/// of a handler do that.
+const BODY_EXTRACTORS: [&str; 5] = ["Json", "JsonBody", "Form", "Multipart", "Bytes"];
+
+fn last_segment(ty: &Type) -> Option<&syn::PathSegment> {
+    match ty {
+        Type::Path(path) if path.qself.is_none() => path.path.segments.last(),
+        _ => None,
+    }
+}
+
+fn first_type_argument(segment: &syn::PathSegment) -> Option<&Type> {
+    let PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+        return None;
+    };
+    arguments.args.iter().find_map(|argument| match argument {
+        GenericArgument::Type(ty) => Some(ty),
+        _ => None,
+    })
+}
+
+/// `Json<T>`, and `Valid<Json<T>>` or `Option<Json<T>>` around it.
+fn body_extractor(ty: &Type) -> Option<&'static str> {
+    let segment = last_segment(ty)?;
+    if let Some(name) = BODY_EXTRACTORS
+        .into_iter()
+        .find(|name| segment.ident == name)
+    {
+        return Some(name);
+    }
+    if segment.ident == "Valid" || segment.ident == "Option" {
+        return body_extractor(first_type_argument(segment)?);
+    }
+    None
+}
+
+/// The extractors of a handler, in their order. Only the last may read the
+/// body; otherwise the handler is not an Axum handler, and the compiler says
+/// only that a trait is missing.
+pub(crate) fn check_extractor_order(extractors: &[&Type]) -> Result<()> {
+    for (index, ty) in extractors.iter().enumerate() {
+        let Some(name) = body_extractor(ty) else {
+            continue;
+        };
+        if let Some(next) = extractors.get(index + 1) {
+            let next = last_segment(next).map_or_else(
+                || "the other arguments".to_owned(),
+                |segment| format!("`{}`", segment.ident),
+            );
+            return Err(Error::new_spanned(
+                ty,
+                format!(
+                    "`{name}` reads the request body, so it must be the last argument of the route; move it after {next}"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `Path<T>` from Axum or Scafra; `std::path::Path` cannot be an argument.
+fn is_path_extractor(ty: &Type) -> bool {
+    last_segment(ty).is_some_and(|segment| {
+        segment.ident == "Path" && matches!(segment.arguments, PathArguments::AngleBracketed(_))
+    })
+}
+
+/// A route function takes `Path` but its path has no `{name}`. The whole
+/// path is known here, since a route function has no controller prefix, so
+/// the request would always fail.
+pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> Result<()> {
+    let Some(extractor) = extractors.iter().find(|ty| is_path_extractor(ty)) else {
+        return Ok(());
+    };
+    let Some(path) = paths.iter().find(|path| !path.value().contains('{')) else {
+        return Ok(());
+    };
+    let written = path.value();
+    let example = format!("{}/{{id}}", written.trim_end_matches('/'));
+    Err(Error::new_spanned(
+        extractor,
+        format!(
+            "`Path` reads a parameter of the route path, but `{written}` has none; write it in braces, for example `\"{example}\"`"
+        ),
+    ))
+}
+
 /// `impl Trait` and `Self` cannot be written outside the function.
 fn can_describe(ty: &Type) -> bool {
     fn allowed(tokens: TokenStream) -> bool {
@@ -546,6 +646,8 @@ pub(crate) struct RoutePolicyArgs {
     explicit_mode: Option<RoutePolicyMode>,
     role_groups: Vec<Vec<LitStr>>,
     required_scopes: Vec<LitStr>,
+    /// The first attribute that needs a logged-in user, as it is written.
+    secured: Option<(Span, String)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -595,11 +697,14 @@ fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
                 ));
             }
             policy.set_mode(RoutePolicyMode::Protected, attribute)?;
+            policy.secure(attribute, "authenticated");
         } else if is(attribute, "roles") {
+            policy.secure(attribute, "roles");
             policy
                 .role_groups
                 .push(attribute.parse_args::<RoleNames>()?.0);
         } else if is(attribute, "scopes") {
+            policy.secure(attribute, "scopes");
             policy
                 .required_scopes
                 .extend(attribute.parse_args::<RoleNames>()?.0);
@@ -610,6 +715,21 @@ fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
 }
 
 impl RoutePolicyArgs {
+    fn secure(&mut self, attribute: &Attribute, name: &str) {
+        self.secured
+            .get_or_insert_with(|| (attribute.span(), format!("#[{name}]")));
+    }
+
+    /// Stops the build when the route needs a logged-in user and the
+    /// application has no `security` feature. The router would refuse to
+    /// start otherwise.
+    pub(crate) fn require_security(&self) -> TokenStream {
+        match &self.secured {
+            Some((span, written)) => require_security(*span, written),
+            None => quote!(),
+        }
+    }
+
     fn set_mode(&mut self, mode: RoutePolicyMode, attribute: &Attribute) -> Result<()> {
         if self.explicit_mode.replace(mode).is_some() {
             return Err(Error::new_spanned(

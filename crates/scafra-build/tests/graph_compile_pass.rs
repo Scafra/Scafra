@@ -63,3 +63,24 @@ fn configured_shutdown_policy_reaches_generated_resource_cleanup() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+/// `#[scafra::main]` reads `src/main/` without `mod` lines; a test there may
+/// take a component that only it uses.
+#[test]
+fn a_test_below_src_main_takes_a_component() {
+    let target = TemporaryTarget::new();
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/src_main_test_argument/Cargo.toml");
+    let output = Command::new("cargo")
+        .args(["test", "--offline", "--manifest-path"])
+        .arg(manifest)
+        .env("CARGO_TARGET_DIR", &target.0)
+        .output()
+        .expect("src/main test argument fixture should run");
+    assert!(
+        output.status.success(),
+        "src/main test argument fixture failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

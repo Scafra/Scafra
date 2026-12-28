@@ -83,6 +83,7 @@ pub(crate) fn expand_routes(
         validate_handler_signature(method)?;
         let arguments = typed_arguments(&method.sig)?;
         let types = arguments.iter().map(|(_, ty)| *ty).collect::<Vec<_>>();
+        crate::route::check_extractor_order(&types)?;
         // Generated names allow any pattern in the handler itself, for example
         // `Valid(order): Valid<Json<CreateOrder>>`.
         let names = (0..arguments.len())
@@ -110,6 +111,7 @@ pub(crate) fn expand_routes(
         });
 
         let route_policy = attributes.policy.to_tokens();
+        descriptions.push(attributes.policy.require_security());
         // The first layer in the source is the outermost, as in a list read
         // from the outside in.
         let layers = shared_layers

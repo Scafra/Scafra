@@ -962,6 +962,13 @@ async fn last_known(&self, item: ItemId, _: PriceError) -> Result<Price, PriceEr
 
 ## Caches
 
+The attributes are in the crate `scafra-cache`:
+
+<!-- code: tests/guide/src/prices.rs `use scafra_cache` -->
+```rust
+use scafra_cache::{cache_evict, cached};
+```
+
 <!-- code: tests/guide/src/prices.rs `[cache]` -->
 ```rust
 #[cached("prices", key = item)]

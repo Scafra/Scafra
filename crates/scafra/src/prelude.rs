@@ -10,6 +10,8 @@ pub use crate::web::axum::{
 pub use crate::ClientCertificate;
 #[cfg(all(feature = "jobs", feature = "data"))]
 pub use crate::JobQueue;
+#[cfg(feature = "jobs")]
+pub use crate::Jobs;
 #[cfg(feature = "web")]
 pub use crate::{
     asset, authenticated, build_router, controller, delete, etag, get, head, idempotent, layer,
@@ -38,8 +40,8 @@ pub use crate::{
     circuit_breaker, concurrency, counted, fallback, retry, timed, Clock, EventError, Events,
     Labels, Meter, Restart, Tasks,
 };
-#[cfg(feature = "jobs")]
-pub use crate::{job, scheduled, Jobs};
+// Without `jobs` the attributes explain which feature they need.
+pub use crate::{job, scheduled};
 #[cfg(feature = "actuator")]
 pub use crate::{register_health_check, ActuatorConfig, HealthRegistry, HealthRegistryError};
 #[cfg(feature = "scheduler")]

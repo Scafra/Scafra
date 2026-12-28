@@ -430,7 +430,7 @@ impl Config for ServerConfig {
             .is_some_and(|seconds| !(1..=86400).contains(&seconds))
         {
             problems.push(invalid(
-                "server.request_timeout_seconds",
+                "server.timeout",
                 "must be between 1 and 86400 seconds, or null to disable",
             ));
         }
@@ -594,6 +594,44 @@ pub struct StartupConfig {
     /// Whether the configuration is shown, without secrets.
     #[serde(default = "default_true")]
     pub show_config: bool,
+    /// Whether a release build may start with a profile for development, such
+    /// as `dev`, that only `scafra.profiles.active` in a file selected. Its
+    /// settings, such as a bearer token for development, would be accepted.
+    /// `false` stops startup; a profile chosen with `SCAFRA_PROFILE` starts
+    /// with a warning either way.
+    #[serde(default)]
+    pub allow_development_profile_in_release: bool,
+    /// Whether a profile without a file of its own, such as a misspelled
+    /// `SCAFRA_PROFILE=prodution`, is reported at startup.
+    #[serde(default = "default_true")]
+    pub warn_missing_profile_file: bool,
+    /// Which first arguments of a web program stop it, instead of starting
+    /// the server. The others are left to the application, through
+    /// `scafra::arguments()`.
+    #[serde(default)]
+    pub reject_unknown_commands: UnknownCommands,
+    /// Whether variables that Kubernetes makes for a service, such as
+    /// `SCAFRA_PORT=tcp://…` or `SCAFRA_SERVICE_HOST`, are left out instead of
+    /// being reported as unknown settings. Read from the files, before the
+    /// environment.
+    #[serde(default = "default_true")]
+    pub ignore_service_link_variables: bool,
+}
+
+/// Which first arguments of a web program that are no command stop it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum UnknownCommands {
+    /// One that looks like a misspelled command, such as `migrere` or
+    /// `Migrate` for `migrate`.
+    #[default]
+    Typos,
+    /// Every one. Options, which start with `-`, are never checked.
+    All,
+    /// None: every argument is left to the application.
+    None,
 }
 
 impl Default for StartupConfig {
@@ -601,6 +639,10 @@ impl Default for StartupConfig {
         Self {
             banner: true,
             show_config: true,
+            allow_development_profile_in_release: false,
+            warn_missing_profile_file: true,
+            reject_unknown_commands: UnknownCommands::Typos,
+            ignore_service_link_variables: true,
         }
     }
 }
@@ -747,6 +789,11 @@ pub struct DataConfig {
     pub tenants: TenantsConfig,
     /// Further databases by name. `Databases` opens them.
     pub databases: std::collections::BTreeMap<String, DatabaseConfig>,
+    /// Whether the log of a failed statement has the text of the database,
+    /// such as `relation "orders" does not exist`. The text can hold values
+    /// from a statement or a row. It is never part of an answer to a client.
+    /// `null` has it in debug builds only.
+    pub log_error_detail: Option<bool>,
 }
 
 /// Customers that share the application.
@@ -880,6 +927,7 @@ impl Default for DataConfig {
             replica_url: None,
             tenants: TenantsConfig::default(),
             databases: std::collections::BTreeMap::new(),
+            log_error_detail: None,
         }
     }
 }
@@ -889,6 +937,11 @@ impl DataConfig {
     /// Whether migrations run when the application starts, with this profile.
     pub fn migrates_at_startup(&self) -> bool {
         self.migrate.unwrap_or(cfg!(debug_assertions))
+    }
+
+    /// Whether the log of a failed statement has the text of the database.
+    pub fn logs_error_detail(&self) -> bool {
+        self.log_error_detail.unwrap_or(cfg!(debug_assertions))
     }
 
     /// The settings of the database that has no name.

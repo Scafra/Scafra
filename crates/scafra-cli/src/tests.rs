@@ -303,6 +303,11 @@ fn generates_each_fixed_starter_shape() {
         assert!(project.join("build.rs").is_file());
         assert!(project.join("src/resources/application.yaml").is_file());
         assert!(project.join("src/main.rs").is_file());
+        // `git add .` must not take the build.
+        assert_eq!(
+            fs::read_to_string(project.join(".gitignore")).unwrap(),
+            "/target\n"
+        );
     }
 
     let web_manifest = fs::read_to_string(root.join("web/Cargo.toml")).unwrap();
@@ -314,6 +319,9 @@ fn generates_each_fixed_starter_shape() {
             .unwrap()
             .contains("/hello/{name}")
     );
+    // `scafra upgrade` would ask for the new name otherwise.
+    let prefix = fs::read_to_string(root.join("web/src/main/beans/greeting_prefix.rs")).unwrap();
+    assert!(prefix.contains("#[provides]") && !prefix.contains("#[bean]"));
 
     let api_manifest = fs::read_to_string(root.join("api/Cargo.toml")).unwrap();
     assert!(api_manifest.contains("serde = { version = \"1\", features = [\"derive\"] }"));
@@ -423,4 +431,61 @@ fn security_starters_enable_enforcement_and_require_external_credentials() {
         assert!(!config.contains("bearer_token:"));
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_schema_is_found_from_the_folder_of_the_configuration() {
+    let reference = crate::commands::schema_reference;
+    assert_eq!(
+        reference(
+            Path::new("./src/resources/application.yaml"),
+            Path::new("scafra.schema.json")
+        ),
+        "../../scafra.schema.json"
+    );
+    assert_eq!(
+        reference(
+            Path::new("./application.yaml"),
+            Path::new("scafra.schema.json")
+        ),
+        "scafra.schema.json"
+    );
+    assert_eq!(
+        reference(
+            Path::new("src/resources/application.yaml"),
+            Path::new("src/resources/scafra.schema.json")
+        ),
+        "scafra.schema.json"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_a_closed_output_is_quiet() {
+    assert!(crate::is_closed_output_panic(
+        "failed printing to stdout: Broken pipe (os error 32)"
+    ));
+    assert!(!crate::is_closed_output_panic(
+        "failed printing to stdout: No space left on device (os error 28)"
+    ));
+    assert!(!crate::is_closed_output_panic("Broken pipe (os error 32)"));
+}
+
+#[test]
+fn the_commands_in_agents_md_are_accepted() {
+    let agents = include_str!("../templates/AGENTS.md");
+    let commands = agents
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `scafra "))
+        .filter_map(|rest| rest.split('`').next())
+        .map(|command| command.replace("<part>", "sqlite"))
+        .collect::<Vec<_>>();
+    assert!(commands.iter().any(|command| command == "expand"));
+    for command in commands {
+        let arguments = std::iter::once("scafra").chain(command.split_whitespace());
+        assert!(
+            Cli::try_parse_from(arguments).is_ok(),
+            "`scafra {command}` in AGENTS.md is not a command"
+        );
+    }
 }

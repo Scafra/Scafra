@@ -50,10 +50,14 @@ pub(crate) fn collect_files(
     Ok(())
 }
 
+/// Reads every file below `directory`. A directory with its own `mod.rs`
+/// declares its modules; those with `#[cfg(test)]` are read when `tests` asks
+/// for them.
 pub(crate) fn collect_source_files(
     directory: &Path,
     module_path: &mut Vec<String>,
     manifest_dir: &Path,
+    tests: bool,
     files: &mut Vec<SourceFile>,
 ) -> io::Result<()> {
     let mut entries = fs::read_dir(directory)?.collect::<Result<Vec<_>, io::Error>>()?;
@@ -75,12 +79,12 @@ pub(crate) fn collect_source_files(
                 collect_declared(
                     vec![(path, directory.to_owned(), Some(own))],
                     manifest_dir,
-                    false,
+                    tests,
                     files,
                 )?;
             } else if is_valid_module_name(&name) {
                 module_path.push(name);
-                collect_source_files(&path, module_path, manifest_dir, files)?;
+                collect_source_files(&path, module_path, manifest_dir, tests, files)?;
                 module_path.pop();
             }
             continue;
@@ -111,12 +115,7 @@ fn read_source(
     manifest_dir: &Path,
 ) -> io::Result<SourceFile> {
     let source = fs::read_to_string(path)?;
-    let syntax = syn::parse_file(&source).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("could not parse Scafra source {}: {error}", path.display()),
-        )
-    })?;
+    let syntax = syn::parse_file(&source).map_err(|_| syntax_error(path, &source))?;
     Ok(SourceFile {
         module_path,
         // `/` on every system, as in the other places that name a source.
@@ -129,6 +128,39 @@ fn read_source(
             .join("/"),
         syntax,
     })
+}
+
+/// Names the file, line and column of a syntax error.
+///
+/// Inside `#[scafra::main]` the compiler's lexer is used, and its spans all
+/// point at the attribute, so the line would be lost. Only on this error path
+/// the source is parsed again with proc-macro2's own lexer, whose spans carry
+/// the position in the file. Nothing parsed here outlives the call, so no
+/// token of the fallback kind meets the compiler's tokens.
+fn syntax_error(path: &Path, source: &str) -> io::Error {
+    proc_macro2::fallback::force();
+    let error = syn::parse_file(source).err();
+    proc_macro2::fallback::unforce();
+    let message = match error {
+        Some(error) => {
+            let start = error.span().start();
+            let mut text = error.to_string();
+            // proc-macro2's text for a lexer error does not say what is wrong.
+            if text == "cannot parse string into token stream" {
+                text = "a bracket here is not closed or not opened, or a string or comment \
+                        is not closed"
+                    .to_owned();
+            }
+            format!(
+                "could not parse Scafra source {}:{}:{}: {text}",
+                path.display(),
+                start.line,
+                start.column + 1
+            )
+        }
+        None => format!("could not parse Scafra source {}", path.display()),
+    };
+    io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 /// Reads the crate root and every module it declares with `mod name;`. The
@@ -259,4 +291,36 @@ pub(crate) fn sanitize_ident(value: &str) -> String {
         result.insert(0, '_');
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_syntax_error_names_its_line_and_column() {
+        let root = std::env::temp_dir().join(format!("scafra-syntax-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        for (name, source, location) in [
+            (
+                "semicolon.rs",
+                "pub struct First;\n\npub fn broken() {\n    let value = 1\n}\n",
+                "semicolon.rs:5:1: expected `;`",
+            ),
+            (
+                "brace.rs",
+                "pub struct First;\n\npub fn broken() {\n    let value = 1;\n",
+                "brace.rs:3:17: a bracket here is not closed",
+            ),
+        ] {
+            let path = root.join(name);
+            fs::write(&path, source).unwrap();
+            let error = read_source(&path, Vec::new(), &root)
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
+            assert!(error.contains(location), "{error}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
 }

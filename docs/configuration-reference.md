@@ -9,8 +9,14 @@ from](configuration.md) for files, profiles and the environment.
 
 Use `ConfigLoader::load_validated::<ScafraConfig>()`. The standard runner does
 this before building application resources or binding its listener. Values are
-resolved once at startup; changing a file or environment value requires a
-restart, without recompilation. This is not a live configuration service.
+resolved at startup, and most of them stay as they are until the application is
+started again; no recompilation is needed. Two kinds change while it runs:
+`logging.level` and the sections that components read as `LiveSettings<T>`.
+They are read again every `configuration.reload_seconds` (`0`, the default, is
+never) or when an operator asks at `POST /actuator/configuration/reload`. A
+wrong value changes nothing, and other changed values are only reported as
+needing a restart. See
+[settings that change while the application runs](guide.md#settings-that-change-while-the-application-runs).
 
 For every ordinary runtime property below, supported sources are **YAML, YML,
 properties, profile files, environment and programmatic overrides**. Precedence
@@ -130,6 +136,7 @@ arbitrary resource callbacks.
 | `data.acquire_timeout_seconds` | `5` | How long a call waits for a connection |
 | `data.idle_timeout_seconds`, `data.max_lifetime_seconds` | `600`, `1800` | |
 | `data.migrate` | debug builds only | `false` stops startup while migrations are pending |
+| `data.log_error_detail` | debug builds only | `true` puts the text of the database, such as `relation "orders" does not exist`, in the log entry of a failed statement; `false` keeps it at the level `debug`. It can hold values from a statement or a row, and is never part of an answer |
 | `server.rate_limit` | none | How often one address can call the application, such as `300/1m` |
 | `server.trusted_proxies` | `[]` | Addresses and networks that are believed when they name the client in `X-Forwarded-For` |
 | `server.tls.certificate`, `server.tls.key` | none | Files in the PEM format. Needs the feature `tls` |
@@ -285,6 +292,10 @@ returns. A cancellation request cannot preempt non-cooperative blocking code.
 | `logging.backtrace` | `BacktraceMode` / string | `off` | `off`, `errors`; aliases `none`, `false`, `error`, `on`, `true` as strings | First logging initialization sets the process backtrace capture policy. Backtraces remain server-side. Capturing them has runtime cost. | `errors`; `always` |
 | `startup.banner` | `bool` | `true` | Boolean | Facade startup banner. False suppresses the banner without changing tracing initialization. | `false`; nonboolean string |
 | `startup.show_config` | `bool` | `true` | Boolean | Facade banner shows selected safe operational information when true; false shows only name/version. It is not an arbitrary config dump. | `false`; nonboolean string |
+| `startup.allow_development_profile_in_release` | `bool` | `false` | Boolean | A release build stops at startup when only `scafra.profiles.active` in a file selects a profile for development (`dev`, `development`, `local`, `test`, also as `dev-eu` and the like), because its settings, such as a bearer token for development, would be accepted. `true` starts with a warning. A profile chosen with `SCAFRA_PROFILE` starts with a warning either way. Debug builds are not checked. | `true`; nonboolean string |
+| `startup.warn_missing_profile_file` | `bool` | `true` | Boolean | Startup warns when a selected profile has no `application-<profile>.*` file, such as a misspelled `SCAFRA_PROFILE=prodution`, and suggests the closest name. | `false`; nonboolean string |
+| `startup.reject_unknown_commands` | `UnknownCommands` / string | `typos` | `typos`, `all`, `none` | Which first arguments of a web program stop it with exit code 2 and a list of its commands, instead of starting the server. `typos` stops one that looks like a misspelled command: at most two letters from it without regard to case, or its beginning or a longer form, such as `migrere`, `migrat` or `Migrate` for `migrate`; every other argument is left to the application through `scafra::arguments()`, as in 2.0.0. `all` stops every argument that is no command. `none` stops none. Options that start with `-` are never checked. | `all`; `false` |
+| `startup.ignore_service_link_variables` | `bool` | `true` | Boolean | Variables that Kubernetes makes for a service, such as `SCAFRA_PORT=tcp://…`, `SCAFRA_PORT_8080_TCP_ADDR`, `SCAFRA_SERVICE_HOST` and `SCAFRA_SERVICE_PORT` (also after a further name, as for a service `scafra-api`), are not reported as unknown settings. A bare `…_PORT` counts only with a `tcp://`, `udp://` or `sctp://` value. A name that matches a key is always read. Read from the files, before the environment. `false` reports them. | `false`; nonboolean string |
 
 Initialization uses `try_init` and does not replace an installed global
 subscriber. Applications wanting a different structured format can install

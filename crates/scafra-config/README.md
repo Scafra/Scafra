@@ -59,3 +59,9 @@ profile, environment variable or override is rejected when the runner mask lacks
 that capability. Serialized aggregate defaults do not count as explicit module
 selection. A local JWT verifier may use `issuer_uri` and audiences without JWKS;
 issuer-only discovery and `jwk_set_uri` require the remote-key capability.
+
+## Links
+
+- [API documentation](https://docs.rs/scafra-config)
+- [The guide](https://github.com/Scafra/Scafra/blob/main/docs/guide.md)
+- [Repository](https://github.com/Scafra/Scafra)

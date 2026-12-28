@@ -44,5 +44,12 @@ toml.workspace = true
 [dev-dependencies]
 tokio.workspace = true
 
+# The sections of the configuration are structs with public fields, so a new
+# setting is a new field. An application that builds one of them field by field
+# instead of with `..Default::default()` must add the new field; 3.0 makes them
+# `#[non_exhaustive]`. Every other change is still checked.
+[package.metadata.cargo-semver-checks.lints]
+constructible_struct_adds_field = "warn"
+
 [package.metadata.docs.rs]
 all-features = true

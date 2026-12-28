@@ -1,5 +1,114 @@
 # Changes
 
+## 2.0.1
+
+Fixes for what a new developer meets first, found by trying 2.0.0 from
+crates.io. Update with `cargo update`; nothing has to change in an
+application, except as said under **Changed behaviour**.
+
+**Changed behaviour**
+
+- A release build no longer starts with a development profile (`dev`,
+  `development`, `local`, `test`) that only `scafra.profiles.active` in a file
+  selects, because it would accept the development token. Set the profile of
+  the environment, such as `SCAFRA_PROFILE=production`, or
+  `SCAFRA_PROFILE=dev` to run with development settings anyway;
+  `startup.allow_development_profile_in_release: true` allows it always.
+  Images from `scafra package` and the Kubernetes files already set
+  `production`.
+- A web program stops with "Did you mean `migrate`?" when its first argument
+  looks like a misspelled command, such as `migrere`, instead of starting the
+  server. Other arguments still reach the application.
+  `startup.reject_unknown_commands` is `typos` (default), `all` or `none`.
+- `StartupConfig` and `DataConfig` of `scafra-config` have new fields for
+  the new settings. Code that builds one of them field by field must add
+  `..Default::default()`; reading the configuration is not affected. The
+  sections of the configuration become `#[non_exhaustive]` in 3.0, so that a
+  new setting breaks nothing.
+
+**Fixed**
+
+- Projects that use `scafra-views` from crates.io build again, as do
+  `scafra new --kind fullstack` and `scafra add views`: they stopped with
+  "cannot find `__scafra_module` in `scafra_views`". `scafra-jobs`,
+  `scafra-telemetry`, `scafra-devui`, `scafra-plan` and `scafra-grpc-build`
+  had the same gap.
+- A syntax error in a file under `src/main/` shows its file, line and column,
+  and an unclosed bracket is explained instead of "cannot parse string into
+  token stream".
+- Tests in files under `src/main/` can take components as arguments, such as
+  `report: Arc<OrderReport>`.
+- An empty configuration file, one with only comments, an empty section such
+  as `server:` and an empty profile file no longer cause a "configuration
+  structure conflict" when an environment variable sets a value.
+- `scafra add notifications` also adds `scafra-client` and `scafra-channels`
+  and asks for a database, so the project builds.
+- `scafra add admin`, `batch`, `api-keys`, `passkeys`, `seaorm` and
+  `notifications` ask for postgres, mysql or sqlite when the project has no
+  database, and stop in scripts without changing anything.
+- `scafra add security`, `accounts` and `jwks` write a development token to
+  the dev and test profiles, so the application starts and its tests pass
+  before production is set up. `ai`, `vault`, `aws`, `azure` and `google` say
+  which keys must be set before the application starts.
+- `scafra add oidc`, `ldap` and `saml` add `scafra-session`, so the
+  application starts.
+- `scafra new` writes a `.gitignore` for web, api, service and monolith
+  projects; the worker template passes Clippy 1.100 and later; the web
+  template uses `#[provides]` instead of `#[bean]`.
+- `scafra generate repository products` uses an existing table `products`
+  instead of `productses`.
+- The test from `scafra add test` and `scafra generate test` signs in as a
+  user, so it passes with security on.
+- Commands exit quietly when their output is closed early, such as
+  `scafra explain config | head`.
+- `scafra config schema` prints the `$schema` path relative to the
+  configuration file, and the AGENTS.md of new projects describes
+  `scafra expand` as it is.
+- The README of the `scafra` crate and the documentation ask for version 2.0,
+  not 0.1, so their examples resolve.
+- Configuration errors show the line of a value of the wrong type and of a
+  key written twice, and the timeout is named `server.timeout`.
+- Unknown environment variables are reported with their full name, and
+  Kubernetes service-link variables such as `SCAFRA_PORT=tcp://…` are ignored
+  (`startup.ignore_service_link_variables`).
+- A database address for another database than the program is built for,
+  such as `postgres://` in an SQLite project, is refused at start with a
+  clear message.
+
+**New**
+
+- The build stops when a route function takes `Path` but its path has no
+  `{name}`, which always answered 500, and when `Json`, `Form`, `Multipart`
+  or `Bytes` is not the last argument of a route.
+- `#[scheduled]` and `#[job]` without the `jobs` feature say to run
+  `scafra add jobs`.
+- Startup warns when the selected profile has no file, and suggests the
+  closest name (`startup.warn_missing_profile_file`).
+- With `data.log_error_detail` (default: debug builds only) the log of a
+  failed statement includes the database's message, such as which table is
+  missing. Responses never include it.
+
+**Documentation**
+
+- Every crate has a README on crates.io.
+- The README and getting started install `scafra` from crates.io, with
+  `scripts/install.sh`, `install.ps1` or the release binaries, and need no
+  source checkout.
+- The release process, the configuration reference
+  (`configuration.reload_seconds`, `LiveSettings`), Rust 1.94 as the minimum,
+  `#[provides]` in the guides, the `scafra_cache` import in the guide and 60
+  broken links are corrected.
+
+**Known**
+
+- `#[roles]` without the `security` feature still builds and the application
+  refuses to start. A check at build time would need a new helper in `scafra`
+  that 2.0.0 lacks, and 2.0.1 macros must keep working with it.
+- A missing `Serialize` on a route's return type still gives Axum's
+  `Handler<_, _>` message; a macro cannot see it.
+- The CSP warning about an inline style when a note is added in fullstack is
+  not explained yet. The page works.
+
 ## 2.0.0
 
 The first stable release of 2.0. It is 2.0.0-rc.4 with these changes:

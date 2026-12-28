@@ -31,7 +31,7 @@ impl Work {
 /// Runs until the process is asked to stop. Components are injected.
 #[scafra::main(worker)]
 async fn main(work: Arc<Work>) {
-    for number in 1.. {
+    for number in 1..=u64::MAX {
         work.step(number).await;
     }
 }

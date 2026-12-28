@@ -153,8 +153,8 @@ security:
 
 `application-production.yaml` can then override production-specific values.
 Environment overrides apply after both files, and programmatic overrides take
-final precedence. Environment path mapping and validation are described in the
-root [README configuration section](../README.md#configuration).
+final precedence. Environment path mapping and validation are described in
+[sources, precedence and validation](configuration-reference.md#sources-precedence-and-validation).
 
 The standard runner loads and validates `ScafraConfig` before initializing
 logging, discovering components, creating application resources, or binding

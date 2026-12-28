@@ -1,7 +1,7 @@
 # Asynchronous resource lifecycle
 
-Use async bean providers for resources that must finish I/O setup before the
-application serves traffic. The generated graph awaits each provider in its
+Use async `#[provides]` functions for resources that must finish I/O setup
+before the application serves traffic. The generated graph awaits each provider in its
 existing compile-time dependency order and retains its typed output for
 shutdown. It does not create a runtime service map.
 
@@ -12,7 +12,7 @@ uses `Result<T, E>`:
 
 ```rust
 use std::{convert::Infallible, sync::Arc};
-use scafra::{bean, AsyncResource, ShutdownPolicy, ShutdownReason};
+use scafra::{provides, AsyncResource, ShutdownPolicy, ShutdownReason};
 use sqlx::{sqlite::SqlitePoolOptions, SqlitePool};
 
 pub struct DatabasePool {
@@ -32,7 +32,7 @@ impl AsyncResource for DatabasePool {
     }
 }
 
-#[bean]
+#[provides]
 pub async fn database_pool() -> Result<DatabasePool, sqlx::Error> {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)
@@ -161,12 +161,9 @@ synchronous providers, services, and controllers keep their signatures. The
 standard generated main path now uses `compose_async()` and retains resources
 through the server lifetime.
 
-Bean provider outputs must be public application-owned structs. For a
+A resource with shutdown must be an application-owned type. For a
 third-party pool or client, define a local newtype and return it from the
-provider. This is required for async resources because the application must
-implement `AsyncResource` on the type it owns; it also lets the generated
-graph name the output without runtime type lookup. Direct foreign output types
-receive a build diagnostic that points to the wrapper pattern.
+provider: the application can implement `AsyncResource` only on a type it owns.
 
 Provider arguments are supplied from the generated typed graph. Scafra does
 not call a provider with `Default::default()` arguments and does not generate a

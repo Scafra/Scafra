@@ -1,22 +1,23 @@
 # Typed dependency graph
 
 Scafra generates a typed dependency graph from application source during
-compilation. The standard `#[scafra::main]` path composes services, beans, and
-controllers through their constructors before the server starts.
+compilation. The standard `#[scafra::main]` path composes services, providers
+and controllers through their constructors before the server starts.
 
 The graph can also be generated explicitly from an application-owned build
 script with `scafra_build::discover_graph`.
 
-## Bean provider contract
+## Provider contract
 
-`#[bean]` marks a public, non-generic function as the constructor for one graph
-output. The function must return an owned, concrete application type, either
-directly or as `Result<T, E>`. Async functions may also use the fallible form.
+`#[provides]` marks a public function as the constructor for one graph output
+(`#[bean]` is its name from 0.1). A provider can be generic over types only
+when its return type mentions each of them. The function must return an owned,
+concrete type, either directly or as `Result<T, E>`. Async functions may also use the fallible form.
 Provider arguments are dependencies: Scafra resolves them from the generated
 typed graph and passes the already constructed values to the function.
 
 ```rust
-use scafra::{bean, service};
+use scafra::{provides, service};
 
 pub struct RuntimeConfig {
     user_agent: String,
@@ -30,19 +31,19 @@ pub struct ApiClient {
     _credentials: Credentials,
 }
 
-#[bean]
+#[provides]
 pub fn runtime_config() -> RuntimeConfig {
     RuntimeConfig {
         user_agent: "catalog-service/1.0".to_owned(),
     }
 }
 
-#[bean]
+#[provides]
 pub fn credentials() -> Credentials {
     Credentials("loaded from application configuration".to_owned())
 }
 
-#[bean]
+#[provides]
 pub fn api_client(
     config: RuntimeConfig,
     credentials: Credentials,
@@ -68,12 +69,11 @@ dependency order, and passes those values directly. It does not create
 provider arguments with
 `Default::default()` or invoke providers again to synthesize a default value.
 
-Provider outputs must be public structs declared in application source. A raw
-third-party output such as `reqwest::Client` is unsupported: Scafra validates
-and names outputs from the application's source declarations. Rust's orphan
-rules also prevent an application macro from implementing Scafra's `Bean` or
-`AsyncResource` traits for a third-party type. Wrap the resource in a local
-newtype and return that newtype instead. For an async provider, implement
+A provider can return a type of another crate, such as `reqwest::Client`
+([the guide](../guide.md) has an example). Rust's orphan rules still prevent an
+application from implementing Scafra's `Bean` or `AsyncResource` traits for a
+third-party type. When the value needs one of them, wrap it in a local newtype
+and return that newtype instead. For an async provider, implement
 `AsyncResource` on the wrapper so it can own shutdown behavior. The graph
 itself does not require `Bean`; that marker remains available for applications
 that want a local trait bound.
@@ -92,7 +92,7 @@ not use `Bean`, so removing that bound from application code is also valid.
 
 ## When to use it
 
-Annotate services and providers with `#[service]` and `#[bean]`, then list
+Annotate services and providers with `#[service]` and `#[provides]`, then list
 dependency types as constructor fields or provider arguments. The graph checks
 missing providers and cycles during compilation. Synchronous fallible providers
 and asynchronous providers run during startup. Shared dependencies use

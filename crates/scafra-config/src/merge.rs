@@ -32,15 +32,164 @@ fn validate_profile_name(profile: &str) -> Result<(), ConfigError> {
 }
 
 pub(crate) fn parse_yaml(path: &str, source: &str) -> Result<serde_yaml::Value, ConfigError> {
-    serde_yaml::from_str(source).map_err(|error| ConfigError::Parse {
-        path: path.to_owned(),
-        kind: "YAML",
-        location: error
-            .location()
-            .map(|location| format!(" at line {}", location.line()))
-            .unwrap_or_default(),
-        message: "invalid syntax",
+    serde_yaml::from_str(source).map_err(|error| {
+        if let Some(duplicate) = duplicate_yaml_key(&error, source) {
+            return ConfigError::Parse {
+                path: path.to_owned(),
+                kind: "YAML",
+                location: duplicate,
+                message: "a key appears twice in the same section",
+            };
+        }
+        ConfigError::Parse {
+            path: path.to_owned(),
+            kind: "YAML",
+            location: error
+                .location()
+                .map(|location| format!(" at line {}", location.line()))
+                .unwrap_or_default(),
+            message: "invalid syntax",
+        }
     })
+}
+
+/// The YAML parser reports a repeated key at the start of its section, which
+/// is line 1 for a key at the top. This finds the line of the second entry.
+/// The rest of the parser's message is left out, as it can repeat a value.
+fn duplicate_yaml_key(error: &serde_yaml::Error, source: &str) -> Option<String> {
+    const MARKER: &str = "duplicate entry with key ";
+    let rendered = error.to_string();
+    let (_, rest) = rendered.split_once(MARKER)?;
+    let key = rest
+        .strip_prefix('"')?
+        .split_once('"')
+        .map(|(key, _)| key)
+        .filter(|key| {
+            key.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '_' | '-' | '.')
+            })
+        })?;
+    let start = error.location()?;
+    let indent = start.column().saturating_sub(1);
+    let line = source
+        .lines()
+        .enumerate()
+        .skip(start.line().saturating_sub(1))
+        .filter(|(_, line)| {
+            line.len() - line.trim_start_matches(' ').len() == indent
+                && yaml_line_key(line) == Some(key)
+        })
+        .nth(1)
+        .map_or(start.line(), |(index, _)| index + 1);
+    Some(format!(" at line {line} (`{key}`)"))
+}
+
+/// The key of a block mapping line such as `  port: 8080`.
+fn yaml_line_key(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('#') || trimmed.starts_with('-') {
+        return None;
+    }
+    let (key, _) = trimmed.split_once(':')?;
+    let key = key.trim_end();
+    let unquoted = key
+        .strip_prefix('"')
+        .and_then(|key| key.strip_suffix('"'))
+        .or_else(|| {
+            key.strip_prefix('\'')
+                .and_then(|key| key.strip_suffix('\''))
+        })
+        .unwrap_or(key);
+    (!unquoted.is_empty()).then_some(unquoted)
+}
+
+/// The line in a file that sets `key`, such as `server.port`. Block YAML,
+/// TOML tables and properties are understood; for anything else, such as a
+/// YAML flow mapping, the answer is `None`.
+pub(crate) fn line_of_key(path: &str, source: &str, key: &str) -> Option<usize> {
+    let lines = source
+        .lines()
+        .enumerate()
+        .map(|(index, line)| (index + 1, line));
+    if path.ends_with(".properties") {
+        return lines
+            .filter(|(_, line)| !line.trim_start().starts_with(['#', '!']))
+            .find(|(_, line)| {
+                line.split_once(['=', ':'])
+                    .is_some_and(|(name, _)| name.trim() == key)
+            })
+            .map(|(number, _)| number);
+    }
+    if path.ends_with(".toml") {
+        let mut table = String::new();
+        for (number, line) in lines {
+            let trimmed = line.trim();
+            if let Some(header) = trimmed
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+            {
+                table = header.trim().to_owned();
+                continue;
+            }
+            let Some((name, _)) = trimmed.split_once('=') else {
+                continue;
+            };
+            let name = name.trim().trim_matches('"');
+            let full = if table.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{table}.{name}")
+            };
+            if full == key {
+                return Some(number);
+            }
+        }
+        return None;
+    }
+    let mut sections: Vec<(usize, &str)> = Vec::new();
+    for (number, line) in lines {
+        let Some(name) = yaml_line_key(line) else {
+            continue;
+        };
+        let indent = line.len() - line.trim_start().len();
+        while sections.last().is_some_and(|(depth, _)| *depth >= indent) {
+            sections.pop();
+        }
+        sections.push((indent, name));
+        let mut parts = sections.iter().map(|(_, name)| *name);
+        if key.split('.').eq(&mut parts) {
+            return Some(number);
+        }
+    }
+    None
+}
+
+/// An empty document, or an empty section such as `server:`, has no values.
+/// YAML reads both as null, which would otherwise replace the section and the
+/// values from earlier sources. `schema` holds the defaults: a null still
+/// clears a value whose default is not a section, such as an optional one.
+pub(crate) fn drop_empty_sections(document: &mut serde_yaml::Value, schema: &serde_yaml::Value) {
+    if document.is_null() {
+        *document = serde_yaml::Value::Mapping(serde_yaml::Mapping::new());
+        return;
+    }
+    drop_empty_children(document, schema);
+}
+
+fn drop_empty_children(document: &mut serde_yaml::Value, schema: &serde_yaml::Value) {
+    let Some(mapping) = document.as_mapping_mut() else {
+        return;
+    };
+    mapping.retain(|key, value| {
+        let section = schema.get(key);
+        if value.is_null() {
+            return !section.is_some_and(serde_yaml::Value::is_mapping);
+        }
+        if let Some(section) = section {
+            drop_empty_children(value, section);
+        }
+        true
+    });
 }
 
 /// Reads TOML into the same tree as YAML, so every later rule applies to both.

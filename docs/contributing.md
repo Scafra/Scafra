@@ -39,7 +39,10 @@ cargo test --workspace --all-features
 ```
 
 For CLI or generated-project changes, also run the relevant `scafra new`,
-`scafra check`, or generated-project integration tests.
+`scafra check`, or generated-project integration tests. Those use the crates by
+path; `python3 scripts/check-packaged-templates.py /var/tmp/templates-NEW`
+builds and tests every `scafra new` kind and several `scafra add` parts against
+the packaged crates, as a user gets them from crates.io. It needs about 15 GB.
 
 ## Contribution principles
 

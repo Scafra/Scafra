@@ -193,7 +193,8 @@ fn properties_environment_child() {
             if case == "ambiguous_path" {
                 assert!(
                     matches!(result, Err(ConfigError::InvalidValue { path, source_kind })
-                    if path == "mail_foo_bar" && source_kind == "environment variable name")
+                    if path == format!("{PREFIX}_MAIL_FOO_BAR")
+                        && source_kind.starts_with("environment variable name"))
                 );
             } else {
                 let value = result.unwrap();
@@ -217,7 +218,8 @@ fn properties_environment_child() {
             match case.as_str() {
                 "unknown_path" => assert!(matches!(result,
                     Err(ConfigError::InvalidValue { path, source_kind })
-                    if path == "mail_unknown_field" && source_kind == "environment variable name")),
+                    if path == format!("{PREFIX}_MAIL_UNKNOWN_FIELD")
+                        && source_kind.starts_with("environment variable name"))),
                 "duplicate_paths" => assert!(matches!(result,
                     Err(ConfigError::InvalidValue { path, source_kind })
                     if path == "mail.host" && source_kind == "environment")),
