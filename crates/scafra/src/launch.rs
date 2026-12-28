@@ -144,13 +144,19 @@ fn supervise(manifest_dir: &str) {
     if std::env::var_os("SCAFRA_DEV_CHILD").is_some() {
         follow_parent();
     }
-    // A question for help is answered once and is not watched.
+    // A question for help is answered once and is not watched. It is the
+    // first argument that is not a setting, as where it is answered.
+    let asks_for_help = std::env::args()
+        .skip(1)
+        .find(|argument| !(argument.contains('.') && argument.contains('=')))
+        .is_some_and(|argument| is_help(&argument));
     if cfg!(debug_assertions)
         && std::env::var_os("SCAFRA_DEV_CHILD").is_none()
         && std::env::var("SCAFRA_DEV_RELOAD").as_deref() != Ok("false")
+        && !asks_for_help
         && std::env::args()
             .skip(1)
-            .all(|argument| argument.starts_with("--") && !is_help(&argument))
+            .all(|argument| argument.starts_with("--"))
     {
         exit(match std::env::current_exe() {
             Ok(executable) => run_dev_supervisor(manifest_dir, executable),
@@ -293,9 +299,10 @@ fn help(
         }
     }
     text.push_str(
-        "\nSettings, each of which wins over the ones below it:
+        "\nSettings, where each source wins over the ones below it:
   --server.port=9000          on the command line, a key with a dot and `=`
-  SCAFRA_SERVER_PORT=9000     in the environment
+  SCAFRA_SERVER_PORT=9000     in the environment, with the prefix SCAFRA_ unless the program sets another
+  scafra.import               in the places that the files import
   application-<profile>.yaml  in the files of the active profile, as in SCAFRA_PROFILE=prod
   application.yaml            in the files: also .yml, .toml and .properties",
     );

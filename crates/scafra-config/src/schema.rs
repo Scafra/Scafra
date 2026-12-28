@@ -83,7 +83,9 @@ impl<T> NoDefaults for DefaultsOf<T> {}
 pub struct UnknownKey {
     /// The key that nothing reads.
     pub key: String,
-    /// Where it is written.
+    /// Where it is written: a file and its line, such as
+    /// `application.yaml:4`, the file alone when the line is not found, or a
+    /// name such as `command line`.
     pub source: String,
     /// A key that exists and looks like it.
     pub suggestion: Option<String>,
