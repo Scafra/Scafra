@@ -50,7 +50,7 @@ struct Group {
 }
 
 /// Older messages are dropped, because nothing else limits the memory.
-const LENGTH: usize = 10_000;
+pub(crate) const LENGTH: usize = 10_000;
 
 impl Shared {
     fn topics(&self) -> MutexGuard<'_, HashMap<String, Topic>> {

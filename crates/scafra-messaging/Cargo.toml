@@ -34,5 +34,12 @@ tracing.workspace = true
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
 
+# `MessagingSettings` is a section of the configuration with public fields, so a
+# new setting is a new field. An application that builds it field by field
+# instead of with `..Default::default()` must add the new field, as with the
+# sections in `scafra-config`. Every other change is still checked.
+[package.metadata.cargo-semver-checks.lints]
+constructible_struct_adds_field = "warn"
+
 [package.metadata.docs.rs]
 all-features = true

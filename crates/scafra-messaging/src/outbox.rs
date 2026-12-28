@@ -47,17 +47,14 @@ pub const INBOX: &str = "create table if not exists scafra_inbox (
 
 /// A sender that disappears lets others take over after this time.
 const LEASE: i64 = 30_000;
-/// With the broker in memory, the lease is kept while messages are handled, so
-/// the next start after a crash should not wait long.
-const MEMORY_LEASE: i64 = 5_000;
 /// Shorter than the lease, so two instances never send at the same time.
 const LONGEST_SEND: Duration = Duration::from_secs(20);
 const BATCH: usize = 100;
-/// How often an instance that holds messages keeps the lease, well within it.
-const RENEW: Duration = Duration::from_secs(1);
-/// How many messages can be in the broker in memory before they are handled.
-/// Far below what it keeps, so it never drops one that is held.
-const HELD: usize = 1_000;
+/// The most that `messaging.memory_held` may be: far below what the broker in
+/// memory keeps, so it never drops one that is held.
+pub(crate) const MOST_HELD: usize = crate::memory::LENGTH * 9 / 10;
+/// The least that `messaging.memory_lease_ms` may be.
+pub(crate) const LEAST_MEMORY_LEASE_MS: u64 = 500;
 
 #[derive(Clone)]
 pub(crate) struct Store(Arc<Shared>);
@@ -73,10 +70,16 @@ struct Shared {
     /// groups that have not handled each of them yet. The broker forgets them
     /// when the process stops, so the rows stay until every group is done.
     held: Mutex<HashMap<String, HashSet<String>>>,
+    /// `messaging.memory_held`.
+    most_held: usize,
 }
 
 impl Store {
-    pub(crate) async fn open(database: Db, extension: &Extension) -> Result<Self, DataError> {
+    pub(crate) async fn open(
+        database: Db,
+        extension: &Extension,
+        most_held: usize,
+    ) -> Result<Self, DataError> {
         let (bytes, text) = match database.dialect() {
             Dialect::Postgres => ("bytea", "text"),
             Dialect::MySql => ("longblob", "longtext"),
@@ -100,6 +103,7 @@ impl Store {
             last_position: AtomicI64::new(0),
             waiting,
             held: Mutex::default(),
+            most_held,
         })))
     }
 
@@ -337,7 +341,7 @@ impl Store {
 
     /// How many more messages may be held.
     fn room(&self) -> usize {
-        HELD.saturating_sub(lock(&self.0.held).len())
+        self.0.most_held.saturating_sub(lock(&self.0.held).len())
     }
 
     /// Keeps the row until each of the groups has handled the message. Is
@@ -369,7 +373,7 @@ impl Store {
                 let was_full = {
                     let mut held = lock(&self.0.held);
                     held.remove(id);
-                    held.len() + 1 >= HELD
+                    held.len() + 1 >= self.0.most_held
                 };
                 if was_full {
                     self.wake();
@@ -479,7 +483,7 @@ impl Messages {
             }
             // Held messages keep the lease, also with a long `poll_ms`.
             let pause = if store.is_holding() {
-                wait.min(RENEW)
+                wait.min(self.renew())
             } else {
                 wait
             };
@@ -526,10 +530,16 @@ impl Messages {
 
     fn lease(&self) -> i64 {
         if self.0.memory.is_some() {
-            MEMORY_LEASE
+            i64::try_from(self.0.settings.memory_lease_ms).unwrap_or(i64::MAX)
         } else {
             LEASE
         }
+    }
+
+    /// How often an instance that holds messages keeps the lease, well within
+    /// it.
+    fn renew(&self) -> Duration {
+        Duration::from_millis(self.0.settings.memory_lease_ms / 5)
     }
 
     /// The groups in this process that get messages from the topic.
@@ -555,7 +565,7 @@ impl Messages {
             let room = if in_memory { store.room() } else { BATCH };
             if room == 0 {
                 tracing::warn!(
-                    held = HELD,
+                    held = store.0.most_held,
                     "messages wait in the outbox until the functions here have handled those before"
                 );
                 return Ok(taken);

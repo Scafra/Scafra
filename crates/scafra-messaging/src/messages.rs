@@ -446,6 +446,22 @@ impl Messages {
                 ));
             }
         }
+        #[cfg(feature = "outbox")]
+        {
+            let settings = &self.0.settings;
+            if !(1..=crate::outbox::MOST_HELD).contains(&settings.memory_held) {
+                problems.push(format!(
+                    "messaging.memory_held: write a number from 1 to {}",
+                    crate::outbox::MOST_HELD
+                ));
+            }
+            if settings.memory_lease_ms < crate::outbox::LEAST_MEMORY_LEASE_MS {
+                problems.push(format!(
+                    "messaging.memory_lease_ms: write at least {}",
+                    crate::outbox::LEAST_MEMORY_LEASE_MS
+                ));
+            }
+        }
         if let Some(source) = &self.0.settings.source {
             if source.is_empty() || !source.bytes().all(|byte| byte.is_ascii_graphic()) {
                 problems.push(
