@@ -40,8 +40,12 @@ CASES = [
     ("add-sqlite-notifications", "web", [["sqlite", "notifications"]], False),
     ("add-security", "api", [["security"]], False),
     ("add-sqlite-admin", "api", [["sqlite", "admin"]], False),
-    # Without a database the command must ask for one or write a project that builds.
-    ("add-admin", "api", [["admin"]], False),
+]
+
+# (name, kind, a `scafra add` that must stop, text its answer must contain):
+# without a terminal to ask in, the command stops and changes nothing.
+REFUSALS = [
+    ("add-admin", "api", ["admin"], "needs a database, and nothing was changed"),
 ]
 
 
@@ -50,7 +54,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--skip-package-check", action="store_true",
                         help="use the staged source that an earlier run left in OUTPUT")
-    parser.add_argument("--case", action="append", choices=[case[0] for case in CASES],
+    parser.add_argument("--case", action="append", choices=[case[0] for case in CASES + REFUSALS],
                         help="only this case; may be repeated")
     args = parser.parse_args()
     output = args.output.resolve()
@@ -96,6 +100,17 @@ def main():
         else:
             print(f"PASS {name} ({seconds} s)", flush=True)
 
+    for name, kind, parts, answer in [case for case in REFUSALS if not args.case or case[0] in args.case]:
+        started = time.monotonic()
+        failure = check_refusal(projects / name, kind, parts, answer, scafra, env)
+        seconds = round(time.monotonic() - started)
+        outcomes.append((name, failure, seconds))
+        if failure:
+            step, log, errors = failure
+            print(f"FAIL {name} at {step} ({seconds} s); see {log}\n{errors}", flush=True)
+        else:
+            print(f"PASS {name} ({seconds} s)", flush=True)
+
     report(outcomes)
     failed = [name for name, failure, _ in outcomes if failure]
     if failed:
@@ -126,6 +141,27 @@ def check_case(project, kind, additions, clippy, scafra, cargo, env):
     for label, command in steps:
         if failure := run(project, label, command, project, env):
             return failure
+    return None
+
+
+def check_refusal(project, kind, parts, answer, scafra, env):
+    """None when `scafra add` stops with `answer` and leaves Cargo.toml as it was."""
+    if project.exists():
+        raise RuntimeError(f"{project} exists; use a new OUTPUT")
+    project.parent.mkdir(parents=True, exist_ok=True)
+    label = f"scafra new --kind {kind}"
+    if failure := run(project, label, [str(scafra), "new", project.name, "--kind", kind], project.parent, env):
+        return failure
+    manifest = (project / "Cargo.toml").read_bytes()
+    label = f"scafra add {' '.join(parts)}"
+    if run(project, label, [str(scafra), "add", *parts], project, env) is None:
+        log = project.parent / f"{project.name}.{'-'.join(label.split())}.log"
+        return (label, log, "the command succeeded, but it should have stopped")
+    log = project.parent / f"{project.name}.{'-'.join(label.split())}.log"
+    if answer not in log.read_text(errors="replace"):
+        return (label, log, f"the answer does not say: {answer}")
+    if (project / "Cargo.toml").read_bytes() != manifest:
+        return (label, project / "Cargo.toml", "Cargo.toml changed although the command stopped")
     return None
 
 
