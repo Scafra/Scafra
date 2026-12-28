@@ -78,10 +78,15 @@ async fn a_new_value_is_used_without_a_restart_and_a_wrong_one_is_refused() {
     let refused = reload().await;
     assert!(refused.status().is_client_error());
     let text = refused.text().await.unwrap();
+    // The line of the file, but not the folder of the server.
+    let line = include_str!("../application.yaml").lines().count() + 1;
     assert!(
-        text.contains("desk.people: must be between 1 and 9"),
+        text.contains(&format!(
+            "`desk.people` from `application.yaml:{line}`: must be between 1 and 9"
+        )),
         "{text}"
     );
+    assert!(!text.contains(folder.to_str().unwrap()), "{text}");
     assert_eq!(desk().await, "3");
     assert_eq!(filter().await, "debug");
 

@@ -184,6 +184,18 @@ fn a_value_out_of_range_names_the_line_of_the_file() {
         "{details}"
     );
 
+    // In a flow mapping, the line of the section.
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "# The server.\nlogging: { level: info }\nserver: { timeout: 0 }\n",
+    );
+    let details = case.load().unwrap_err().report().join("\n");
+    assert!(
+        details.contains("application.yaml:3`: must be between"),
+        "{details}"
+    );
+
     let case = Case::new();
     case.write("application.toml", "[server]\nport = 9001\ntimeout = 0\n");
     let details = case.load().unwrap_err().report().join("\n");
