@@ -1069,6 +1069,24 @@ async fn last_known(&self, item: ItemId, _: PriceError) -> Result<Price, PriceEr
 }
 ```
 
+The error of a function with a circuit breaker or a limit is made from
+`scafra::resilience::Rejected`. Write it with `"{0}"`, not `transparent`, so that
+it stays among the sources: a function with `#[on_message]` that meets an open
+circuit then waits for it instead of using its attempts.
+
+<!-- code: tests/guide/src/prices.rs `pub enum PriceError` -->
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum PriceError {
+    #[error("the shop is closed")]
+    Closed,
+    #[error("there is no price")]
+    Unknown,
+    #[error("{0}")]
+    Rejected(#[from] Rejected),
+}
+```
+
 ## Caches
 
 The attributes are in the crate `scafra-cache`:

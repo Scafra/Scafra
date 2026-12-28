@@ -1,5 +1,19 @@
 # Changes
 
+## 2.0.2
+
+**Changed behaviour**
+
+- A function with `#[on_message]` whose call meets an open circuit no longer
+  uses its attempts: the message waits until the circuit lets a call through.
+  A test that expects such a message to become a dead letter, and then calls
+  `app.settle()`, now waits for the circuit and fails after 30 seconds. Set
+  `messaging.circuit_wait: false` for the old behaviour, or
+  `messaging.circuit_wait_limit_ms` to stop waiting after a while. An error of
+  your own made from `scafra::resilience::Rejected` must write
+  `#[error("{0}")]` instead of `#[error(transparent)]` for the open circuit to
+  be seen.
+
 ## 2.0.1
 
 Fixes for what a new developer meets first, found by trying 2.0.0 from

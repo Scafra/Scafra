@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use scafra::{prelude::*, resilience::Rejected};
 use scafra_cache::{cache_evict, cached};
+use scafra_messaging::{on_message, Message};
 use serde::{Deserialize, Serialize};
 
 pub type ItemId = i64;
@@ -18,7 +19,7 @@ pub enum PriceError {
     Closed,
     #[error("there is no price")]
     Unknown,
-    #[error(transparent)]
+    #[error("{0}")]
     Rejected(#[from] Rejected),
 }
 
@@ -82,4 +83,40 @@ impl PriceList {
         self.prices.price(price.item).await.map(drop)
     }
     // [/cache]
+}
+
+/// The supplier without a fallback, for a test of messages and circuits.
+#[service]
+pub struct Quotes {
+    supplier: Arc<Supplier>,
+}
+
+impl Quotes {
+    #[circuit_breaker(failures = 1, open = "30s")]
+    pub async fn quote(&self, item: ItemId) -> Result<Price, PriceError> {
+        self.supplier.ask(item).await
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize, Message)]
+#[message("prices.asked", key = item)]
+pub struct PriceAsked {
+    pub item: ItemId,
+}
+
+#[service]
+pub struct Quoted {
+    #[state]
+    pub prices: AtomicU32,
+}
+
+#[on_message(retries = 2)]
+async fn quote(
+    asked: &PriceAsked,
+    quotes: Arc<Quotes>,
+    quoted: Arc<Quoted>,
+) -> Result<(), PriceError> {
+    quotes.quote(asked.item).await?;
+    quoted.prices.fetch_add(1, Ordering::Relaxed);
+    Ok(())
 }
