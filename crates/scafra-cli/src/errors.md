@@ -304,6 +304,13 @@ Closed,
 `#[created_at]`, `#[updated_at]`, `#[search]` and `#[belongs_to(Customer)]` are
 optional.
 
+`#[id]` means that the database chooses the key. The migrations must give the
+column a way to do so: a key of integers, an identity, a default such as
+`gen_random_uuid()`, or a trigger. Otherwise SQLite saves the row without a key,
+and the table can no longer be read. For a `Uuid` that the application makes,
+write `#[id(assigned)]`, enable the `uuid` feature of `scafra` and set the key
+with `Uuid::new_v4()` (the `v4` feature of the `uuid` crate).
+
 ## SCF0302 A repository is not written correctly
 
 `#[repository]` belongs on a trait. Methods without a body have `#[query]`:
