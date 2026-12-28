@@ -12,7 +12,7 @@ use crate::{
     hooks::Cache,
     messages::{Reserved, Sender},
     metrics::{NewSale, Till},
-    prices::{Price, PriceList},
+    prices::{Price, PriceAsked, PriceList, Quoted},
     reports::{Sale, Sales},
     routes::PlaceOrder,
     work::Reports,
@@ -161,4 +161,40 @@ async fn the_routes_answer(app: TestApp) {
 #[scafra::test(replace(fake_orders))]
 async fn a_test_receives_the_replacement(orders: Arc<dyn Orders>) {
     assert_eq!(orders.count(), 41);
+}
+
+#[scafra::test]
+async fn a_message_waits_for_an_open_circuit_of_its_function(
+    app: TestApp,
+    messages: scafra_messaging::Messages,
+    quoted: Arc<Quoted>,
+) {
+    // The supplier is closed the first time, which opens the circuit.
+    messages.send(&PriceAsked { item: 7 }).await.unwrap();
+    let report = || {
+        let all = messages.consumers();
+        let quote = all
+            .iter()
+            .find(|consumer| consumer.name == "quote")
+            .cloned();
+        quote.map(|quote| (quote.handled, quote.dead, quote.failures))
+    };
+    let started = std::time::Instant::now();
+    while report() != Some((0, 0, 1)) || started.elapsed() < Duration::from_millis(300) {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            report()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(app
+        .shared::<scafra_messaging::KeptMessages>()
+        .dead()
+        .is_empty());
+
+    app.advance(Duration::from_secs(31)).await;
+    app.settle().await;
+    assert_eq!(quoted.prices.load(Ordering::Relaxed), 1);
+    assert_eq!(report(), Some((1, 0, 1)));
 }

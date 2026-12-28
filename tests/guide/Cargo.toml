@@ -28,3 +28,4 @@ thiserror = "2"
 
 [dev-dependencies]
 scafra = { path = "../../crates/scafra", features = ["test"] }
+tokio = { version = "1", features = ["time"] }
