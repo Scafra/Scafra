@@ -4,16 +4,33 @@
 use crate::jwt;
 use crate::{config::SecurityConfig, jwks::JwksCache};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use std::{collections::HashSet, sync::Arc};
+use std::{collections::HashSet, sync::Arc, time::SystemTime};
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default)]
 pub(super) struct Principal {
     pub(super) roles: HashSet<String>,
     pub(super) scopes: HashSet<String>,
     pub(super) is_jwt: bool,
     pub(super) name: Option<String>,
     pub(super) tenant: Option<String>,
+    /// When the login runs out, such as the `exp` of a token. A connection
+    /// that stays open is not for the user after then.
+    pub(super) ends: Option<SystemTime>,
 }
+
+/// The same user with the same rights, also from two logins that end at
+/// different times, as in 2.0.1.
+impl PartialEq for Principal {
+    fn eq(&self, other: &Self) -> bool {
+        self.roles == other.roles
+            && self.scopes == other.scopes
+            && self.is_jwt == other.is_jwt
+            && self.name == other.name
+            && self.tenant == other.tenant
+    }
+}
+
+impl Eq for Principal {}
 
 pub(super) async fn authenticate(
     config: &SecurityConfig,

@@ -146,6 +146,7 @@ arbitrary resource callbacks.
 | `server.tls.client_ca` | none | Clients must show a certificate that one of these has signed |
 | `server.tls.client_certificates` | `required` | `optional` lets clients without a certificate connect too |
 | `server.tls.http3`, `server.tls.http3_public_port` | `false`, none | An experiment. Needs the feature `http3` |
+| `server.login_expiry` | `close` | Added in 2.0.2. When the login that opened a web socket, a stream of events or a gRPC stream runs out (the `exp` of a token, the end of a session or of an API key), `close` ends it: a socket with code 1008, a gRPC stream with `UNAUTHENTICATED`. `forget` keeps it open without a user. Either way `CurrentUser::current()` is `None` after then |
 | `server.tls.reload_seconds` | `60` | How often the files are looked at |
 | `security.session.enabled` | `false` | Logins in a cookie, with `scafra-session` |
 | `security.session.cookie` | `session` | Its name. `__Host-` is put before it |

@@ -95,6 +95,7 @@ The people of the project wrote this. Nobody outside it has reviewed it yet.
 | A page with script as an uploaded picture | a `Download` with a name is an attachment, and `nosniff` is on every answer | give downloads a name, and check the content before you show a file to others |
 | Messages for somebody else | a channel without a rule cannot be followed, and `me` is always the user who asks | the rule |
 | A socket opened by another site | the origin must be the application, or in `server.cors.allowed_origins` | |
+| A socket or a stream that outlives its login | it ends when the token, the session or the API key runs out (`server.login_expiry`), and nobody is `CurrentUser::current()` after then | a logout elsewhere, a revoked API key or changed roles do not end it before then |
 | A client that reads slowly | it loses messages, and the server does not keep them | |
 
 ## Clients and webhooks: `scafra-client`, `scafra-notifications`

@@ -1,6 +1,10 @@
 //! JWT signature, standard claim, role, and scope validation.
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::HashSet,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 #[cfg(feature = "jwks")]
 use crate::remembered::SignedBy;
@@ -91,7 +95,22 @@ fn principal(token: &str, key: &DecodingKey, validation: &Validation) -> Option<
         0 => 0,
         ends => ends.saturating_add(validation.leeway).saturating_sub(1),
     };
-    Some((principal_from_claims(data.claims), good_until))
+    // `jsonwebtoken` has compared it as a number, also one with a fraction.
+    let expires = expiry(&data.claims.exp, validation.leeway)?;
+    let mut principal = principal_from_claims(data.claims);
+    principal.ends = expires;
+    Some((principal, good_until))
+}
+
+/// The time from which a socket that a token opened is closed. `None` inside
+/// means never, for a time past what the computer can count.
+fn expiry(exp: &Value, leeway: u64) -> Option<Option<SystemTime>> {
+    let seconds = exp
+        .as_f64()
+        .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)?;
+    let after = Duration::try_from_secs_f64(seconds).ok();
+    let after = after.and_then(|after| after.checked_add(Duration::from_secs(leeway)));
+    Some(after.and_then(|after| UNIX_EPOCH.checked_add(after)))
 }
 
 pub(super) async fn validate_jwt(
@@ -243,5 +262,6 @@ fn principal_from_claims(claims: Claims) -> Principal {
         tenant: text(claims.tenant),
         roles,
         scopes,
+        ends: None,
     }
 }

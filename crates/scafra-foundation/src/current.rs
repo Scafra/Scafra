@@ -22,6 +22,11 @@ pub fn within<F: Future>(application: Arc<AppRuntime>, work: F) -> impl Future<O
     CURRENT.scope(application, work)
 }
 
+/// Runs a part of work that belongs to one application, such as one poll.
+pub(crate) fn sync_within<R>(application: Arc<AppRuntime>, work: impl FnOnce() -> R) -> R {
+    CURRENT.sync_scope(application, work)
+}
+
 #[doc(hidden)]
 pub fn set_process_application(application: &Arc<AppRuntime>) {
     *LAST.write().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(application);

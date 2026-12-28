@@ -27,6 +27,45 @@ async fn chat(socket: Socket, user: CurrentUser) -> Response {
     })
 }
 
+/// Who the code that runs is for, as a service would ask.
+fn whoami() -> (Option<String>, Option<String>) {
+    let user = CurrentUser::current().and_then(|user| user.name().map(str::to_owned));
+    let tenant = scafra::data::Tenant::current().map(|tenant| tenant.name().to_owned());
+    (user, tenant)
+}
+
+/// Answers each message with the user and the tenant of the running work.
+#[get("/whoami")]
+#[authenticated]
+async fn whoami_socket(socket: Socket) -> Response {
+    socket.open(|mut connection| async move {
+        while connection.receive_text().await.is_some() {
+            connection.send_json(&whoami()).await?;
+        }
+        Ok(())
+    })
+}
+
+/// The same as events, until the client goes.
+#[get("/whoami/events")]
+#[authenticated]
+async fn whoami_events(live: LiveEvents) -> Response {
+    live.run(|sender| async move {
+        sender.send_json("whoami", &whoami()).await?;
+        std::future::pending().await
+    })
+}
+
+/// The tenant of work for a user whose login has run out, as in the last
+/// moment of a socket.
+#[get("/whoami/expired")]
+#[authenticated]
+async fn whoami_expired(user: CurrentUser) -> Json<Option<String>> {
+    let past = std::time::SystemTime::UNIX_EPOCH;
+    let tenant = user.with_expiry(past).run(async { whoami().1 }).await;
+    Json(tenant)
+}
+
 #[get("/countdown")]
 #[public]
 async fn countdown(live: LiveEvents) -> Response {
@@ -101,6 +140,135 @@ mod tests {
         let stopper = app.clone();
         let (closed, ()) = tokio::join!(chat.receive_text(), stopper.stop());
         assert_eq!(closed, None);
+    }
+
+    #[scafra::test(server)]
+    async fn an_open_socket_knows_the_user_and_the_tenant(app: TestApp) {
+        let ada = app.as_user("ada").with_tenant("north");
+        let mut socket = ada.socket("/whoami").await.expect("a socket");
+        socket.send_text("?").await;
+        let known = socket
+            .receive_json::<(Option<String>, Option<String>)>()
+            .await;
+        let names = (Some("ada".to_owned()), Some("north".to_owned()));
+        assert_eq!(known, Some(names));
+    }
+
+    #[scafra::test]
+    async fn events_know_the_user_and_the_tenant(app: TestApp) {
+        let ada = app.as_user("ada").with_tenant("north");
+        let stopper = app.clone();
+        let (events, ()) = tokio::join!(async { ada.get("/whoami/events").await }, async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            stopper.stop().await;
+        });
+        let expected = r#"event: whoami
+data: ["ada","north"]
+
+"#;
+        assert_eq!(events.text(), expected);
+    }
+
+    #[scafra::test(server, config(
+        "data.tenants.from" = "header",
+        "data.tenants.header" = "X-Tenant"
+    ))]
+    async fn a_socket_stays_with_the_tenant_of_a_gateway(app: TestApp) {
+        let ada = app.as_user("ada");
+        let socket = ada.socket_with("/whoami", &[("x-tenant", "north")]).await;
+        let mut socket = socket.expect("a socket");
+        socket.send_text("?").await;
+        let known = socket
+            .receive_json::<(Option<String>, Option<String>)>()
+            .await;
+        let names = (Some("ada".to_owned()), Some("north".to_owned()));
+        assert_eq!(known, Some(names));
+    }
+
+    /// Longer than any of these tests takes, so a test fails and does not hang.
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// A user of another tenant does not get the one that the gateway names,
+    /// also not when the login has run out.
+    #[scafra::test(config(
+        "data.tenants.from" = "header",
+        "data.tenants.header" = "X-Tenant"
+    ))]
+    async fn an_expired_user_does_not_get_another_tenant(app: TestApp) {
+        let bob = app.as_user("bob").with_tenant("south");
+        let asks = bob.get("/whoami/expired").header("X-Tenant", "north");
+        assert_eq!(asks.await.assert_status(200).text(), "null");
+    }
+
+    const ADA: [(&str, &str); 2] = [("name", "ada"), ("password", "correct horse")];
+
+    async fn signed_in(app: &TestApp) -> TestApp {
+        app.post("/users").form(&ADA).await.assert_status(201);
+        let ada = app.browser();
+        ada.post("/login").form(&ADA).await.assert_status(204);
+        ada
+    }
+
+    /// A session ends after 30 minutes without a request.
+    #[scafra::test(server)]
+    async fn a_socket_closes_when_the_session_runs_out(app: TestApp) {
+        let ada = signed_in(&app).await;
+        let cookie = ada.cookie("__Host-session").expect("a session");
+        let cookie = format!("__Host-session={cookie}");
+        let socket = app.socket_with("/whoami", &[("cookie", &cookie)]).await;
+        let mut socket = socket.expect("a socket");
+        let whoami = (Some("ada".to_owned()), None);
+        socket.send_text("?").await;
+        let known = socket
+            .receive_json::<(Option<String>, Option<String>)>()
+            .await;
+        assert_eq!(known.as_ref(), Some(&whoami));
+        app.advance(Duration::from_secs(29 * 60)).await;
+        socket.send_text("?").await;
+        let known = socket
+            .receive_json::<(Option<String>, Option<String>)>()
+            .await;
+        assert_eq!(known.as_ref(), Some(&whoami), "still signed in");
+        app.advance(Duration::from_secs(60)).await;
+        let closed = tokio::time::timeout(WAIT, socket.receive_text()).await;
+        assert_eq!(closed, Ok(None), "closed with the session");
+        // The session itself has ended too.
+        app.socket_with("/whoami", &[("cookie", &cookie)])
+            .await
+            .expect_err("a login is needed");
+    }
+
+    #[scafra::test(server, config("server.login_expiry" = "forget"))]
+    async fn a_socket_can_stay_open_without_the_user(app: TestApp) {
+        let ada = signed_in(&app).await;
+        let cookie = ada.cookie("__Host-session").expect("a session");
+        let cookie = format!("__Host-session={cookie}");
+        let socket = app.socket_with("/whoami", &[("cookie", &cookie)]).await;
+        let mut socket = socket.expect("a socket");
+        app.advance(Duration::from_secs(30 * 60)).await;
+        socket.send_text("?").await;
+        let known = tokio::time::timeout(WAIT, socket.receive_json()).await;
+        let nobody: (Option<String>, Option<String>) = (None, None);
+        assert_eq!(known, Ok(Some(nobody)), "open, and for nobody");
+    }
+
+    #[scafra::test]
+    async fn events_end_when_the_session_runs_out(app: TestApp) {
+        let ada = signed_in(&app).await;
+        let mover = app.clone();
+        let (events, ()) = tokio::join!(
+            async { tokio::time::timeout(WAIT, ada.get("/whoami/events")).await },
+            async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                mover.advance(Duration::from_secs(30 * 60)).await;
+            }
+        );
+        let expected = r#"event: whoami
+data: ["ada",null]
+
+"#;
+        let events = events.expect("the events end with the session");
+        assert_eq!(events.text(), expected);
     }
 
     #[scafra::test(server)]

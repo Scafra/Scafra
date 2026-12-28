@@ -285,6 +285,14 @@ Both end when the application stops. A page on another site cannot open a socket
 unless its origin is in `server.cors.allowed_origins`. `#[scafra::test(server)]`
 gives `app.socket("/chat")`.
 
+The work knows `CurrentUser::current()` and `Tenant::current()` of the request
+that opened it, and so does a stream of a gRPC answer. Both end when the login
+runs out: the `exp` of a token, the end of a session or of an API key. A socket
+that waits for the client is closed with code 1008, other work is stopped, and a
+gRPC stream ends with `UNAUTHENTICATED`. The client signs in again and opens a
+new one. `server.login_expiry: forget` keeps them open instead, without a user:
+`CurrentUser::current()` is then `None`, and `#[authorize]` refuses.
+
 ### Limits
 
 <!-- code: tests/guide/src/live.rs `[limits]` -->

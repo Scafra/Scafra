@@ -291,7 +291,7 @@ impl<D: Driver> ApiKeys<D> {
         let row = self
             .database
             .statement(
-                "select id, user_name, tenant, scopes, used from scafra_api_keys \
+                "select id, user_name, tenant, scopes, expires, used from scafra_api_keys \
                  where fingerprint = ? and expires > ?",
             )
             .bind(tokens::fingerprint(secret))
@@ -301,8 +301,11 @@ impl<D: Driver> ApiKeys<D> {
         let Some(row) = row else {
             return Ok(None);
         };
-        let mut user =
-            CurrentUser::new(row.text("user_name")?).with_scopes(scopes_of(&row.text("scopes")?));
+        // A web socket that the key opened is closed when the key runs out.
+        let ends = scafra::clock::from_millis(row.integer("expires")?);
+        let mut user = CurrentUser::new(row.text("user_name")?)
+            .with_scopes(scopes_of(&row.text("scopes")?))
+            .with_expiry(ends);
         if let Some(tenant) = row.optional_text("tenant")? {
             user = user.with_tenant(tenant);
         }

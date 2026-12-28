@@ -325,3 +325,40 @@ async fn a_remembered_token_ends_when_it_says_and_another_signature_does_not_pas
         assert_eq!(send(&router, Some(&good)).await.0, StatusCode::UNAUTHORIZED);
     }
 }
+
+/// A web socket that a token opened is closed when the token runs out.
+#[tokio::test]
+async fn a_user_of_a_token_knows_when_it_runs_out() {
+    let expires = || async {
+        let user = scafra_security::CurrentUser::current().expect("a user");
+        let ends = user.expires().expect("an end");
+        let ends = ends.duration_since(std::time::UNIX_EPOCH).expect("a time");
+        format!("{:.1}", ends.as_secs_f64())
+    };
+    let router = layer(
+        Router::new().route("/resource", get(expires)),
+        SecurityConfig {
+            enabled: true,
+            jwt: JwtConfig {
+                enabled: true,
+                secret: Some(JWT_SECRET.to_owned()),
+                leeway_seconds: 30,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    for (exp, ends) in [
+        (json!(4_000_000_000_u64), "4000000030.0"),
+        (json!(4_000_000_000.5), "4000000030.5"),
+    ] {
+        let credential = token(json!({ "exp": exp }), JWT_SECRET);
+        // Also when the token is remembered from the first time.
+        for _ in 0..2 {
+            assert_eq!(
+                send(&router, Some(&credential)).await,
+                (StatusCode::OK, ends.to_owned())
+            );
+        }
+    }
+}

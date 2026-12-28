@@ -52,6 +52,9 @@ pub struct ServerConfig {
     pub versioning: VersioningConfig,
     /// HTTPS without a proxy. Needs the feature `tls`.
     pub tls: TlsConfig,
+    /// What a web socket, a stream of events or a gRPC stream does when the
+    /// login that opened it runs out. Either way it is no longer for the user.
+    pub login_expiry: LoginExpiry,
 }
 
 /// Where the certificate of the server is. Both files are PEM.
@@ -144,6 +147,21 @@ impl TlsConfig {
         (!(1..=86_400).contains(&self.reload_seconds))
             .then(|| invalid("server.tls.reload_seconds", "must be between 1 and 86400"))
     }
+}
+
+/// What open work does when its login runs out: the `exp` of a token, the end
+/// of a session or of an API key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum LoginExpiry {
+    /// It ends: a web socket is closed with code 1008, events stop, and a gRPC
+    /// stream ends with `UNAUTHENTICATED`.
+    #[default]
+    Close,
+    /// It goes on without a user: `CurrentUser::current()` is `None`, so
+    /// `#[authorize]` refuses, and no tenant is known from the user.
+    Forget,
 }
 
 /// How errors are written to the client.
@@ -398,6 +416,7 @@ impl Default for ServerConfig {
             trusted_proxies: Vec::new(),
             versioning: VersioningConfig::default(),
             tls: TlsConfig::default(),
+            login_expiry: LoginExpiry::default(),
         }
     }
 }

@@ -425,6 +425,9 @@ impl GraphContext {
     #[cfg(feature = "web")]
     pub fn router_options(&self) -> Result<crate::web::RouterOptions, ConfigError> {
         let config = self.config()?;
+        let keeps = config.server.login_expiry == scafra_config::LoginExpiry::Forget;
+        let keeps = scafra_foundation::carried::KeepAfterExpiry(keeps);
+        self.0.runtime.share(keeps);
         #[allow(unused_mut)]
         let mut options = crate::web::RouterOptions {
             runtime: Arc::clone(&self.0.runtime),

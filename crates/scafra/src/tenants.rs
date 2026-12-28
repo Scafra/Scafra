@@ -42,6 +42,12 @@ tokio::task_local! {
 #[cfg(feature = "web")]
 fn install(context: &GraphContext, source: TenantSource, config: &TenantsConfig) {
     let find = move || {
+        // The tenant of a user whose login has run out is not known any more,
+        // so a request cannot name another one for that user either.
+        #[cfg(feature = "security")]
+        if crate::CurrentUser::has_expired_caller() {
+            return None;
+        }
         #[cfg(feature = "security")]
         let own = {
             let user = crate::CurrentUser::current();
@@ -61,6 +67,10 @@ fn install(context: &GraphContext, source: TenantSource, config: &TenantsConfig)
     if source == TenantSource::User {
         return;
     }
+    // A web socket stays with the tenant that it was opened for.
+    runtime.change::<scafra_foundation::carried::Carriers>(|carriers| {
+        carriers.add("tenant", carry_asked);
+    });
     let (header, domain) = (config.header.clone(), config.domain.clone());
     let read = move |request: &axum::extract::Request| {
         let headers = request.headers();
@@ -86,4 +96,11 @@ fn install(context: &GraphContext, source: TenantSource, config: &TenantsConfig)
             ))
         }));
     });
+}
+
+#[cfg(feature = "web")]
+fn carry_asked() -> Option<scafra_foundation::carried::Carried> {
+    let asked = ASKED.try_with(Clone::clone).ok()?;
+    let enter = move |work: &mut dyn FnMut()| ASKED.sync_scope(asked.clone(), work);
+    Some(scafra_foundation::carried::Carried::new(enter))
 }
