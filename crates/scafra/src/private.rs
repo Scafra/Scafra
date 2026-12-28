@@ -117,10 +117,29 @@ pub(crate) fn causes(error: &dyn std::error::Error) -> String {
     text
 }
 
+#[cfg(feature = "worker")]
+use crate::launch::runs_without_server;
+
+/// Only `launch_worker` runs a program without a server.
+#[cfg(not(feature = "worker"))]
+fn runs_without_server() -> bool {
+    false
+}
+
+/// Whether the text of a startup error is printed, which can hold secrets.
+/// Never in a release build. In a debug build, the terminal of the developer
+/// is no log: a web program shows it when `scafra dev` or `cargo run` watches
+/// it, and a worker or cli program always, because a person started it there
+/// and `cargo run` does not always watch it.
+fn shows_reason(debug_build: bool, watched: bool, without_server: bool) -> bool {
+    debug_build && (watched || without_server)
+}
+
 /// Logs a bounded startup failure for the generated application entry point.
 ///
-/// This intentionally does not format the error: startup payloads can
-/// contain application-provided messages or secret-bearing configuration.
+/// This intentionally does not format the error, except in a debug build as
+/// `shows_reason` says: startup payloads can contain application-provided
+/// messages or secret-bearing configuration.
 pub fn log_startup_failure(error: &crate::StartupError) {
     // Configuration can fail before the tracing subscriber is initialized.
     // Only fixed hints are printed: arbitrary error payloads may hold secrets.
@@ -129,9 +148,11 @@ pub fn log_startup_failure(error: &crate::StartupError) {
         error.kind(),
         error.code()
     );
-    // The terminal of the developer is no log, and `scafra dev` and `cargo run`
-    // say that they are there.
-    if cfg!(debug_assertions) && std::env::var_os("SCAFRA_DEV_CHILD").is_some() {
+    if shows_reason(
+        cfg!(debug_assertions),
+        std::env::var_os("SCAFRA_DEV_CHILD").is_some(),
+        runs_without_server(),
+    ) {
         eprintln!("{error}{}", causes(error));
     }
     if let crate::StartupError::Config(config) = error {
@@ -238,5 +259,26 @@ fn log_resource_cleanup_failures(failures: &[scafra_core::ProviderFailure]) {
             source = failure.source_location(),
             "application_resource_cleanup_failed"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shows_reason;
+
+    #[test]
+    fn the_reason_of_a_startup_failure_is_shown_in_debug_builds_only() {
+        // A worker or cli program in a debug build, watched or not.
+        assert!(shows_reason(true, false, true));
+        assert!(shows_reason(true, true, true));
+        // A web program only when `scafra dev` or `cargo run` watches it.
+        assert!(shows_reason(true, true, false));
+        assert!(!shows_reason(true, false, false));
+        // Never in a release build: the text can hold secrets.
+        for watched in [false, true] {
+            for without_server in [false, true] {
+                assert!(!shows_reason(false, watched, without_server));
+            }
+        }
     }
 }

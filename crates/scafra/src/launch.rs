@@ -405,6 +405,11 @@ pub(crate) fn asks_for_migrations() -> bool {
 
 static KIND: OnceLock<Kind> = OnceLock::new();
 
+/// A worker or cli program, which `launch_worker` runs.
+pub(crate) fn runs_without_server() -> bool {
+    KIND.get().is_some()
+}
+
 /// Closes the databases after the migrations and ends the process.
 async fn finish_migrations<R: AsyncResourceSet>(resources: R, policy: ShutdownPolicy) {
     if let Err(error) = resources
