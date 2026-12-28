@@ -2,5 +2,6 @@
 {# [field] #}
 <input id="email" type="email" {{ form.field("email") }}>
 {{ form.error_text("email") }}
+<textarea id="note" {{ form.blank_field("note") }}>{{ form.text("note") }}</textarea>
 {# [/field] #}
 </form>

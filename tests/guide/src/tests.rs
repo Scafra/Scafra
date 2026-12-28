@@ -1,12 +1,12 @@
 use std::{sync::atomic::Ordering, time::Duration};
 
-use scafra::{prelude::*, test::TestApp};
+use scafra::{jobs::JobQueue, prelude::*, test::TestApp};
 use scafra_mail::Outbox;
 
 use crate::{
     calls::Payments,
     components::{Addresses, OrderReport, Orders, Primary},
-    data::{Counter, Order},
+    data::{open_ticket, Counter, Order, Orders as OrderRows, Tickets},
     documents::{Document, Documents},
     events::{Checkout, Tally},
     hooks::Cache,
@@ -15,7 +15,7 @@ use crate::{
     prices::{Price, PriceList},
     reports::{Sale, Sales},
     routes::PlaceOrder,
-    work::Reports,
+    work::{CloseOrder, Reports},
 };
 
 // [test]
@@ -72,6 +72,47 @@ async fn the_database_does_what_the_guide_says(counter: Arc<Counter>, sales: Arc
     sales.insert(sale(5)).await.unwrap();
     sales.insert(sale(50)).await.unwrap();
     assert_eq!(sales.large(10).await.unwrap().len(), 1);
+}
+
+#[scafra::test]
+async fn rows_pages_and_assigned_ids(
+    app: TestApp,
+    counter: Arc<Counter>,
+    orders: Arc<dyn OrderRows>,
+    tickets: Arc<dyn Tickets>,
+) {
+    let order = |customer: &str| Order {
+        id: 0,
+        customer: customer.to_owned(),
+    };
+    for customer in ["bob", "ada", "ada"] {
+        counter.place(order(customer)).await.unwrap();
+    }
+    let totals = orders.totals().await.unwrap();
+    let totals: Vec<_> = totals
+        .iter()
+        .map(|total| (total.customer.as_str(), total.orders))
+        .collect();
+    assert_eq!(totals, [("ada", 2), ("bob", 1)]);
+
+    let ada = app.as_user("ada");
+    let second = ada.get("/orders?page=1&size=2").await.assert_status(200);
+    let second = second.json::<Slice<Order>>();
+    assert_eq!((second.items.len(), second.has_next), (1, false));
+
+    let ticket = open_ticket(tickets.as_ref(), "the printer").await.unwrap();
+    assert_eq!(tickets.get(&ticket.id).await.unwrap().title, "the printer");
+}
+
+#[scafra::test]
+async fn a_problem_with_thiserror_can_fail_a_job(app: TestApp, queue: JobQueue) {
+    let id = queue.add(&CloseOrder { order: 1 }).await.unwrap();
+    app.settle().await;
+    let job = queue.find(&id).await.unwrap().unwrap();
+    assert_eq!(
+        job.last_error.as_deref(),
+        Some("the order is closed already")
+    );
 }
 
 #[scafra::test]
@@ -150,9 +191,13 @@ async fn the_routes_answer(app: TestApp) {
     change(tag).await.assert_status(200);
     change(tag).await.assert_status(412);
 
-    let form = |email: &str| ada.post("/desk").form(&[("email", email)]);
+    let form = |email: &str| {
+        ada.post("/desk")
+            .form(&[("email", email), ("note", "by 5")])
+    };
     let page = form("ada").await.assert_status(422).text();
     assert!(page.contains("value=\"ada\""), "{page}");
+    assert!(page.contains(r#"name="note">by 5</textarea>"#), "{page}");
     form("ada@example.com").await.assert_status(303);
     let outbox = app.shared::<Outbox>();
     assert_eq!(outbox.all().len(), 1);

@@ -1,9 +1,6 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use scafra::{
-    prelude::*,
-    web::{ETag, IfMatch},
-};
+use scafra::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Schema)]
@@ -32,6 +29,8 @@ impl Teas {
 }
 
 // [repeated]
+use scafra::web::{ETag, IfMatch}; // not in the prelude
+
 #[get("/teas/{id}")]
 #[etag] // 304 when the client has it already
 async fn find(teas: Arc<Teas>, Path(id): Path<i64>) -> Result<(ETag, Json<Tea>)> {
