@@ -91,12 +91,11 @@ COMBINED = [
     ("all-worker", "worker", ".", PROGRAM_PARTS, "log"),
     ("all-cli", "cli", ".", PROGRAM_PARTS, "exit"),
     # The parts go in the application beside the library, a member of its
-    # workspace. Its main.rs has `mod tests { ... }`, and `scafra add test`
-    # writes a second `mod tests;` there, so `test` is left out until that is
-    # fixed. Its tests call routes without signing in, so the parts that close
-    # them are left out on purpose.
+    # workspace: the library refuses those with an example. Its tests call
+    # routes without signing in, so the parts that close them are left out on
+    # purpose.
     ("all-extension", "extension", "example",
-     [part for part in SERVER_PARTS if part not in ("security", "sessions", "admin", "api-keys", "passkeys")],
+     [part for part in WITH_TESTS if part not in ("security", "sessions", "admin", "api-keys", "passkeys")],
      "health"),
 ]
 
