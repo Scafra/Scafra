@@ -72,6 +72,7 @@ pub mod __private {
         crud::operations,
         driver::trusted,
         entity::{require_columns, Statements, Stored},
+        error::log_error_detail,
         query::*,
         relations::children_of,
         search::{read_value, WrongValue},

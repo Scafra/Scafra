@@ -121,7 +121,7 @@ fn request_timeout_loads_with_precedence_and_is_validated() {
     assert!(matches!(
         invalid,
         ConfigError::Validation(message)
-            if message.contains("server.request_timeout_seconds")
+            if message.contains("server.timeout:")
     ));
 
     let invalid_model = ScafraConfig {
@@ -133,7 +133,7 @@ fn request_timeout_loads_with_precedence_and_is_validated() {
     };
     assert_eq!(
         invalid_model.validate().unwrap_err().field,
-        "server.request_timeout_seconds"
+        "server.timeout"
     );
 
     let default = ScafraConfig::default();

@@ -77,6 +77,7 @@ pub struct ConfigProblem {
     /// The key.
     pub key: String,
     /// The file or `environment` that set the key. `None` when nothing did.
+    /// A file ends in `:line` when the key was found on that line.
     pub source: Option<String>,
     /// What the key accepts, for example `u16`.
     pub expected: String,

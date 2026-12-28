@@ -330,7 +330,7 @@ fn ambiguous_and_unknown_environment_names_fail_deterministically() {
         Err(ConfigError::InvalidValue {
             path,
             source_kind
-        }) if path == "foo_bar" && source_kind == "environment variable name"
+        }) if path == ambiguous_key && source_kind.starts_with("environment variable name")
     ));
 
     let unknown_root = TempRoot::new();
@@ -352,7 +352,7 @@ fn ambiguous_and_unknown_environment_names_fail_deterministically() {
         Err(ConfigError::InvalidValue {
             path,
             source_kind
-        }) if path == "server_unknown_field" && source_kind == "environment variable name"
+        }) if path == unknown_key && source_kind.starts_with("environment variable name")
     ));
 }
 
