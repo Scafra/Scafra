@@ -113,7 +113,9 @@ fn invalid_generated_graphs_fail_with_source_aware_diagnostics() {
             !output.status.success(),
             "{fixture} fixture unexpectedly compiled"
         );
-        assert!(stderr.contains(location), "{fixture} stderr:\n{stderr}");
+        // Windows names files with `\`; the locations above are written with `/`.
+        let portable = stderr.replace('\\', "/");
+        assert!(portable.contains(location), "{fixture} stderr:\n{stderr}");
     }
 
     let manifest = fixture_root.join("async_owned_dependency/Cargo.toml");

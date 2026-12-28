@@ -157,7 +157,7 @@ node ; bean ; ::scafra::tasks::default_tasks ; ::scafra::tasks::Tasks ; ::scafra
 fn application_files(root_file: &Path, manifest_dir: &Path) -> io::Result<Vec<model::SourceFile>> {
     let mut files = Vec::new();
     collect_module_files(root_file, manifest_dir, false, &mut files)?;
-    let source_root = manifest_dir.join("src/main");
+    let source_root = manifest_dir.join("src").join("main");
     if source_root.exists() {
         collect_source_files(
             &source_root,
