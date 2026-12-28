@@ -4,7 +4,8 @@
 > and settings are checked when the program is built. It needs Rust 1.94 and is
 > built on Axum, Tokio and SQLx.
 
-An application is made with `scafra new shop --kind crud`, and changed with
+Install the command with `cargo install scafra-cli`. An application is made with
+`scafra new shop --kind crud`, and changed with
 `scafra add` and `scafra generate`. `use scafra::prelude::*;` has the common names.
 Every error with a code such as SCF0101 is explained by `scafra explain SCF0101`.
 

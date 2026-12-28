@@ -7,9 +7,12 @@ when the program is built: a missing component, an ambiguous one, a duplicate
 route or a misspelled qualifier stops the build with the file, the line and a
 suggestion.
 
-> **2.0.0.** The complete path from a route to PostgreSQL works and is
-> tested. Interfaces can still change. Read
-> [what is and is not there yet](#what-is-not-there-yet) first.
+> **2.0.0** is the stable release: 51 crates on
+> [crates.io](https://crates.io/crates/scafra) and the command `scafra` for
+> Linux, macOS and Windows at the
+> [GitHub release](https://github.com/Scafra/Scafra/releases/tag/v2.0.0). The
+> complete path from a route to PostgreSQL works and is tested. Read
+> [what is not there yet](#what-is-not-there-yet) too.
 
 ```rust
 use scafra::prelude::*;
@@ -25,13 +28,40 @@ async fn main() {}
 
 That is [a complete application](examples/minimal/src/main.rs).
 
-## Start a project
+## Install
 
-You need Rust 1.94 or newer, and Docker or a PostgreSQL server for the `crud`
-starter. `fullstack` needs only Rust.
+You need Rust 1.94 or newer. Install the command `scafra` in one of three ways:
 
 ```bash
-cargo install --path crates/scafra-cli   # from this directory
+# From crates.io, built on your machine:
+cargo install scafra-cli
+
+# A finished command for Linux or macOS, checked against its sum:
+curl -fsSL https://raw.githubusercontent.com/Scafra/Scafra/main/scripts/install.sh | sh
+```
+
+```powershell
+# A finished command for Windows:
+irm https://raw.githubusercontent.com/Scafra/Scafra/main/scripts/install.ps1 | iex
+```
+
+The scripts put `scafra` in `~/.scafra/bin`; `SCAFRA_VERSION=v2.0.0` chooses a
+version. You can also download the archives and their sums yourself from the
+[releases](https://github.com/Scafra/Scafra/releases). To use the crates in an
+existing project without the command:
+
+```toml
+[dependencies]
+scafra = { version = "2.0", default-features = false, features = ["web"] }
+```
+
+## Start a project
+
+The `crud` starter needs Docker or a PostgreSQL server; `fullstack` needs only
+Rust. [Getting started](docs/getting-started.md) takes you through the first
+application.
+
+```bash
 scafra new                               # asks for a name and a kind
 scafra new shop --kind crud              # an API with a database
 scafra new shop --kind fullstack         # or a site with accounts and login
@@ -131,18 +161,19 @@ comes again. [Performance](docs/performance.md) has all of it, and how to repeat
 
 ## What is not there yet
 
-- There are no released binaries and no crates on crates.io for 2.0. Projects
-  made from this directory point to it. After the first release,
-  `scripts/install.sh` and `scripts/install.ps1` install the command.
+- The [API stability policy](docs/api-stability.md) still calls itself
+  proposed: no maintainer approval of it is recorded, so it describes the
+  intended rules for 2.x rather than a promise.
 - Nobody outside the project has reviewed the security.
   [Our own review](docs/security-review.md) found six weaknesses in rc.1, which
   are corrected, and the [threat model](docs/threat-model.md) says what has been
   thought of.
-- The tests pass on ARM64 in an emulator and on Windows in Wine, but have not run on
-  real machines. The code compiles for macOS and has never run there.
+- CI runs the whole test suite on Linux x86_64 and ARM64 and on Windows, where
+  it passes. On macOS (Intel) it runs too, but does not pass completely yet.
 
 ## Documentation
 
+- [Getting started](docs/getting-started.md): the first application
 - [Guide](docs/guide.md): every feature with a short example
 - [Upgrading from 0.1](docs/upgrading.md)
 - [Configuration](docs/configuration.md) and

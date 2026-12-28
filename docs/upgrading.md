@@ -83,21 +83,23 @@ scafra doctor
 Two types with one name in different modules, full paths in fields, traits as
 fields, and providers of types from other crates. See the [guide](guide.md).
 
-## Within 0.1
+## Between releases
 
 Read the [compatibility policy](api-stability.md) and the release notes for both
-the old and target release. 2.0.0 has no
-stability guarantee yet. No deprecated API or compatibility
-shim is introduced by this guide.
+the old and target release. 2.0.0 is released on crates.io. The policy text
+still calls itself proposed and no maintainer approval of it is recorded, so it
+describes the intended rules for 2.x rather than an approved guarantee. No
+deprecated API or compatibility shim is introduced by this guide.
 
 ## Pre-modular to modular capability selection
 
-A former bare `scafra = "0.1"` dependency no longer implies HTTP, security,
-JWT/JWKS, actuator or scheduling. Start with this valid Cargo manifest entry:
+A bare `scafra` dependency no longer implies HTTP, security, JWT/JWKS,
+actuator or scheduling, as it did in early 0.1. Start with this valid Cargo
+manifest entry:
 
 ```toml
 [dependencies]
-scafra = { version = "0.1", default-features = false, features = ["standard"] }
+scafra = { version = "2.0", default-features = false, features = ["standard"] }
 ```
 
 `standard` selects web/security/jwt/jwks/actuator/scheduler. Add `bootui`
@@ -127,8 +129,9 @@ There is no supervised worker entrypoint yet.
   releases. Generated `compose`/`compose_with` are sync-only; async graphs use
   `compose_async`/`compose_async_with` and retain `Resources`. Override slots
   `node_N` reflect the current application graph; review them after provider
-  changes. Providers return public application-owned structs/newtypes, not
-  foreign resource aliases. `#[bean]` does not generate Bean/Default impls.
+  changes. Providers can return types from other crates; a resource that
+  implements `AsyncResource` must be an application-owned newtype.
+  `#[provides]` (formerly `#[bean]`) does not generate Bean/Default impls.
 - Keep resource owners until serving ends; use
   `build_finalized_router_with_options_and_resources` and
   `run_with_finalized_resources` for the managed resource path. The generated
@@ -170,9 +173,9 @@ There is no supervised worker entrypoint yet.
 2. Review feature/dependency/default changes and runtime configuration intent.
 3. Update facade and direct companion/build dependencies together to the target
    coordinated release; regenerate emitted Rust and inspect Cargo.lock/tree.
-4. Rebuild with the documented MSRV, currently `cargo +1.88.0 check --locked`,
+4. Rebuild with the documented MSRV, currently `cargo +1.94.0 check --locked`,
    and current stable. The proposed policy permits reviewed MSRV increases in
-   1.x minors, never patches: inspect the target release's compiler floor first.
+   minor releases, never patches: inspect the target release's compiler floor first.
    To remain on an older compiler, constrain the last compatible Scafra minor
    and retain a compatible lockfile; no backport guarantee follows.
    Clean consumers must resolve compatible dependencies on
@@ -193,18 +196,21 @@ For prereleases use explicit versions, preferably exact matching versions for
 all Scafra packages. Keep the previous application revision and lockfile for a
 reviewable rollback; rollback must not reintroduce a known security defect.
 
-## Before the 1.0 freeze
+## Open points in the compatibility policy
 
-Current error mappings and resource protection are implemented behavior, not a
-final universal error/limit design. #12 must settle response/status/schema
-contracts; #19 must settle configurable/raw-body limits, timeout defaults and
-connection/header ownership. A fixed extractor limit does not protect every raw
-body handler. Read their migration notes when completed and retest configuration,
-router construction and error handling. #15/#33/#42 supply published-template,
-compiler/target and RC/upgrade evidence before the final 1.0 inventory is frozen.
-See the [candidate freeze gates](api-stability.md#candidate-freeze-gates-and-classification-exceptions).
+The [compatibility policy](api-stability.md) lists freeze gates for its
+inventory: #12 for response/status/schema contracts, #19 for configurable and
+raw-body limits, timeout defaults and connection/header ownership, and
+#15/#33/#42 for published-template, compiler/target and upgrade evidence. A
+fixed extractor limit does not protect every raw body handler. Read the
+migration notes of those that are still open when they are completed, and retest configuration, router
+construction and error handling. See the
+[candidate freeze gates](api-stability.md#candidate-freeze-gates-and-classification-exceptions).
 
-## HTTP error contract before 1.0
+## HTTP error contract in late 0.1
+
+This section describes 0.1. In 2.0, errors are `application/problem+json`, and
+`server.error_format: legacy` keeps the old shape (see step 2 above).
 
 Issue #12 retains `{code,message}` and `application/json`, and extends it to
 visible authentication/authorization denials, actuator authentication, and
@@ -224,15 +230,15 @@ Basic. `AuthenticationChallenge` is exported with `AppError` through web, facade
 and prelude. Match the variant as `Unauthorized(_)`. Invalid/missing/disabled
 security context or invalid authorization metadata now produces a generic 500
 instead of a credential-oriented 401; standard startup validation and known
-hidden404 behavior remain intact. This is a deliberate pre-1.0 Rust/wire behavior
+hidden404 behavior remain intact. This was a deliberate 0.1 Rust/wire behavior
 correction. All valid authentication 401s keep the `unauthorized` classification,
 existing JSON and applicable challenges.
 
 ## Configuration and resource protection (CFG-01)
 
-The coordinated 0.1.0 workspace remains pre-1.0. These changes intentionally
-tighten deployment defaults without changing package versions. Review them
-before upgrading an existing application.
+These changes came within 0.1, without a new package version, and are part
+of 2.0. They intentionally tighten deployment defaults. Review them before
+upgrading an existing application.
 
 - Omitted `server.timeout` changes from unlimited to 30 seconds. Use
   `server.timeout: null` explicitly for unlimited processing, or set 1–86400
@@ -272,8 +278,9 @@ before upgrading an existing application.
 - Development polling accepts `scafra dev --poll-interval-ms 750` or
   `SCAFRA_DEV_POLL_INTERVAL_MS=750` (100–60000 ms). An explicit flag wins.
 
-No setting enables an unavailable Cargo feature. No live mutable configuration
-service is introduced; restart after changing runtime settings.
+No setting enables an unavailable Cargo feature. Most runtime settings need a
+restart; `logging.level` and `LiveSettings<T>` can be read again while the
+application runs (see the [reference](configuration-reference.md#sources-precedence-and-validation)).
 
 Scheduler names keep their literal case and punctuation. Dotted properties
 paths use the final task property as separator; environment names can use

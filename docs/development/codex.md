@@ -120,7 +120,7 @@ unless already supplied, or report those checks BLOCKED.
 
 ## Repository evidence and verification
 
-The workspace has twelve coordinated crates at 0.1.0, Rust 2021, MSRV 1.88.
+The workspace has 51 coordinated published crates at 2.0.0, Rust 2021, MSRV 1.94.
 Foundation provides shared types; core depends on foundation and owns lifecycle
 and graph contracts. Build tooling depends on core/foundation; macros use the
 build generator. Config and web integrate optional companions, while the facade
@@ -132,12 +132,13 @@ Navigate with [architecture](../architecture.md), [modules](../modules.md),
 [security](../security.md), [generated code](../generated-code.md),
 [resource lifecycle](../guides/resource-lifecycle.md) and
 [contributing](../contributing.md). The [API policy](../api-stability.md) is
-proposed, and 1.0 has not shipped. Its inventory/checklist and
+proposed; 2.0.0 is released, and no maintainer approval of the policy is recorded. Its inventory/checklist and
 [upgrading](../upgrading.md) guide compatibility assessment; historical ARCH-01
 plans are not current implementation guarantees.
 
-The [verification skill](../../.agents/skills/scafra-verification/SKILL.md) is the
-command procedure. Reinspect [CI](../../.github/workflows/ci.yml) before relying on it.
+The verification skill named in `AGENTS.md`
+(`.agents/skills/scafra-verification/SKILL.md`) is not checked in to this
+repository; use the commands below. Reinspect [CI](../../.github/workflows/ci.yml) before relying on it.
 Current baseline: `cargo fmt --all -- --check`,
 `cargo check --workspace --all-features --locked`,
 `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`,

@@ -1,11 +1,19 @@
 # API stability and compatibility policy
 
 Policy revision 2, proposed for maintainer approval through issue #16.
-Implementation reviewed at `264b5c3`, based on merged PR #104 / issue #103. The workspace is
-currently **2.0.0**, not a released stable 1.0 framework. Approval of this policy
-accepts the rules for evaluating releases; it does not freeze every candidate
-signature or approve the 1.0 release itself. The final inventory must be approved
-again at the 1.0 release commit after the dependencies below are resolved.
+Implementation reviewed at `264b5c3`, based on merged PR #104 / issue #103.
+
+**Status.** Scafra **2.0.0** is released: its 51 crates are on crates.io, and
+the GitHub release has the `scafra` command for each platform. There was no
+1.0; 2.0.0 followed 0.1. This policy text was written before that and is still
+proposed: issue #16 is closed, but no maintainer approval of the policy is
+recorded here. Until it is, the rules below describe the intended contract, not
+an approved guarantee. Where the text
+says "1.0" or "1.x" it means the first stable line, which shipped as 2.0.0 and
+continues as 2.x; "before 1.0" and "0.x" describe the rules that applied before
+that release. Approval of this policy accepts the rules for evaluating releases;
+it does not by itself freeze every candidate signature. The final inventory must
+be approved at a release commit after the dependencies below are resolved.
 
 ## Scope and stability levels
 
@@ -228,7 +236,7 @@ verified here; no historical mixed-release set was tested. A future lower-bound
 change or new helper requires a targeted mixed-resolution regression.
 Applications with direct companions should update them together, inspect
 `cargo tree -d`, and retain Cargo.lock. The manifests currently specify ordinary
-compatible ranges (`version = "0.1.0"` means `^0.1.0`), not exact pins. Cargo can
+compatible ranges (`version = "2.0.0"` means `^2.0.0`), not exact pins. Cargo can
 therefore select newer compatible packages, and resolver v2 can build separate
 host/build feature sets. The release obligation includes preserving generated
 plumbing across package versions admitted by those ranges in the same
@@ -464,9 +472,15 @@ its compiler, scope and reason in release notes without raising library MSRV.
 | Support term | Scope and obligation |
 | --- | --- |
 | Officially tested | Linux x86_64 GNU, `x86_64-unknown-linux-gnu`: Ubuntu CI, stable workspace checks and Rust 1.94 isolated consumers/runtime. This is the sole current verified target. |
-| Expected to work | Native macOS/Windows with compatible Rust/dependencies; source has non-Unix signal and platform filesystem branches, but no CI evidence here. No release support guarantee or equivalent SIGTERM claim. |
+| Expected to work | Native macOS/Windows and Linux ARM64 with compatible Rust/dependencies; source has non-Unix signal and platform filesystem branches. CI runs the whole test suite on them (see below), but they are not officially tested under this table. No release support guarantee or equivalent SIGTERM claim. |
 | Community supported | Other targets with downstream reports/patches; no currently designated additional verified triple. Promotion requires reproducible build/runtime CI and maintainer acceptance under #33. |
 | Unsupported | wasm/browser, bare-metal/no_std and other environments lacking required std/network/runtime facilities; no framework runtime guarantee. |
+
+The job `platforms` in [CI](../.github/workflows/ci.yml) runs
+`cargo test --workspace --all-features` on Linux ARM64 (`ubuntu-24.04-arm`),
+macOS on Intel (`macos-15-intel`) and Windows (`windows-2025`). That is
+evidence for #33, not a promotion under the table above; a target is promoted
+only with maintainer acceptance.
 
 No universal OS/runtime promise follows from `cfg` branches compiling in theory.
 Target additions require tests, removals require major releases once officially
