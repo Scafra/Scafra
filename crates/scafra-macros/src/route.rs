@@ -461,6 +461,32 @@ pub(crate) fn replaceable(call: &TokenStream, values: &[Ident]) -> TokenStream {
     }
 }
 
+/// `answer`, the awaited call of a route, passed through a function that
+/// requires `IntoResponse` at the return type. Without it a return type that
+/// cannot be an answer, such as `Json<T>` without `T: Serialize`, only makes
+/// the whole function not an Axum `Handler`, and the compiler does not say
+/// why. With it, the compiler names the missing trait at the return type.
+/// Types that work already implement `IntoResponse`, so they are unchanged.
+pub(crate) fn require_answer(answer: &TokenStream, output: &ReturnType) -> TokenStream {
+    // `()` is an answer.
+    let ReturnType::Type(_, ty) = output else {
+        return answer.clone();
+    };
+    // The error is reported at the value that is passed, so the value is
+    // named with the span of the return type.
+    let value = quote_spanned!(ty.span()=> scafra_route_answer);
+    quote! {{
+        #[inline(always)]
+        fn __scafra_route_answer<T: ::scafra::web::axum::response::IntoResponse>(
+            answer: T,
+        ) -> T {
+            answer
+        }
+        let #value = #answer;
+        __scafra_route_answer(#value)
+    }}
+}
+
 /// The arguments of a handler after the receiver.
 pub(crate) fn typed_arguments(signature: &Signature) -> Result<Vec<(&Pat, &Type)>> {
     signature

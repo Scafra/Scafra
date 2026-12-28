@@ -219,7 +219,14 @@ async fn show(orders: Arc<dyn Orders>, Path(id): Path<i64>) -> Result<Json<Order
 
 The path starts with `/`, a parameter is written as `{id}`, and the function is
 async. `Arc<T>`, `Settings<T>` and the other parts of Scafra are injected; all
-other arguments are read from the request.
+other arguments are read from the request. `Path<(A, B)>` takes one value for
+each parameter of the path, `{*rest}` too.
+
+The return type must be an answer: `String`, `Json<T>` with `T: Serialize`,
+`Result<T, E>` of answers, or another type with `IntoResponse`. Otherwise the
+compiler names the missing trait at the return type, for example ``the trait
+bound `Order: Serialize` is not satisfied``, and then says that the function is
+not a `Handler<_, _>`; the first message is the cause.
 
 ## SCF0211 A controller is not written correctly
 

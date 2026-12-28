@@ -136,6 +136,10 @@ name = "json_body"
 required-features = ["standard"]
 
 [[test]]
+name = "route_answers"
+required-features = ["standard"]
+
+[[test]]
 name = "logging"
 required-features = ["standard"]
 
