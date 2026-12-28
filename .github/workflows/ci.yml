@@ -171,6 +171,9 @@ jobs:
 
   # The tests above use the crates by path, so a build reads their source. A
   # user gets the packages from crates.io, which can lack what the source has.
+  # One project of each kind also gets many parts, and is built, tested and
+  # started; `crud` and `extension` start containers with the Docker of the
+  # runner. They share one target folder.
   packaged-templates:
     name: What scafra new and scafra add write, with the packaged crates
     runs-on: ubuntu-latest
