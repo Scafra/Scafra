@@ -296,11 +296,62 @@ macro_rules! migrate {
 /// The parser can repeat the address, which holds a password, so its own error
 /// is left out.
 fn address<D: Driver, T: std::str::FromStr>(url: &str) -> Result<T, sqlx::Error> {
+    if let Some(message) = foreign_scheme(D::DIALECT, D::EXAMPLE, url) {
+        return Err(sqlx::Error::Configuration(message.into()));
+    }
     url.parse().map_err(|_| {
         sqlx::Error::Configuration(
             format!("the address of the database must look like {}", D::EXAMPLE).into(),
         )
     })
+}
+
+/// The beginnings of the addresses of each database, as SQLx reads them, and
+/// the feature of scafra-data that selects the database.
+const SCHEMES: [(Dialect, &[&str], &str, &str); 3] = [
+    (
+        Dialect::Postgres,
+        &["postgres", "postgresql"],
+        "postgres",
+        "PostgreSQL",
+    ),
+    (Dialect::MySql, &["mysql", "mariadb"], "mysql", "MySQL"),
+    (Dialect::Sqlite, &["sqlite"], "sqlite", "SQLite"),
+];
+
+/// Why an address is for another database than this program uses, such as
+/// `postgres://…` for a program that is built for SQLite. SQLite would read it
+/// as the name of a file and say only that it cannot open it. Only the scheme
+/// of the address is repeated, never the rest, which can hold a password.
+fn foreign_scheme(dialect: Dialect, example: &str, url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once(':')?;
+    let scheme = scheme.to_ascii_lowercase();
+    let (_, expected, feature, name) = SCHEMES
+        .iter()
+        .find(|(candidate, ..)| *candidate == dialect)?;
+    if expected.contains(&scheme.as_str()) {
+        return None;
+    }
+    let other = SCHEMES
+        .iter()
+        .find(|(_, schemes, ..)| schemes.contains(&scheme.as_str()));
+    // Without a known scheme or `//`, a drive letter for SQLite, such as in
+    // `C:/data/app.db`, is no address of another database.
+    let is_address = scheme
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+        && rest.starts_with("//");
+    if other.is_none() && !is_address {
+        return None;
+    }
+    let advice = other
+        .map(|(_, _, other_feature, other_name)| {
+            format!("; to use {other_name}, enable the feature `{other_feature}` of scafra-data")
+        })
+        .unwrap_or_default();
+    Some(format!(
+        "the address of the database starts with `{scheme}:`, but this program is built for {name} (the feature `{feature}` of scafra-data), whose addresses look like {example}{advice}"
+    ))
 }
 
 fn pool<D: Database>(options: &PoolOptions) -> sqlx::pool::PoolOptions<D> {
@@ -644,3 +695,60 @@ pub type DefaultDriver = sqlx::MySql;
 pub type DefaultDriver = sqlx::Sqlite;
 #[cfg(not(any(feature = "postgres", feature = "mysql", feature = "sqlite")))]
 compile_error!("select a database for `scafra-data`: `postgres`, `mysql` or `sqlite`");
+
+#[cfg(test)]
+mod tests {
+    use super::{foreign_scheme, Dialect};
+
+    const SQLITE: &str = "sqlite://data/app.db or sqlite::memory:";
+
+    #[test]
+    fn an_address_for_another_database_is_named_without_its_password() {
+        let message = foreign_scheme(Dialect::Sqlite, SQLITE, "postgres://shop:s3cret@db/shop")
+            .expect("postgres in a SQLite program");
+        assert!(message.contains("`postgres:`"), "{message}");
+        assert!(message.contains("built for SQLite"), "{message}");
+        assert!(message.contains("feature `postgres`"), "{message}");
+        assert!(!message.contains("s3cret"), "{message}");
+
+        let message = foreign_scheme(Dialect::Postgres, "postgres://…", "sqlite://data/app.db")
+            .expect("sqlite in a PostgreSQL program");
+        assert!(message.contains("built for PostgreSQL"), "{message}");
+        assert!(foreign_scheme(Dialect::MySql, "mysql://…", "redis://cache").is_some());
+    }
+
+    #[test]
+    fn addresses_of_the_database_itself_are_accepted() {
+        for url in [
+            "sqlite://data/app.db",
+            "sqlite::memory:",
+            "sqlite:app.db",
+            "data/app.db",
+            ":memory:",
+            "C:/data/app.db",
+        ] {
+            assert_eq!(foreign_scheme(Dialect::Sqlite, SQLITE, url), None, "{url}");
+        }
+        for url in ["postgres://localhost/shop", "postgresql://localhost/shop"] {
+            assert_eq!(foreign_scheme(Dialect::Postgres, "", url), None, "{url}");
+        }
+        for url in ["mysql://localhost/shop", "mariadb://localhost/shop"] {
+            assert_eq!(foreign_scheme(Dialect::MySql, "", url), None, "{url}");
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn sqlite_refuses_a_postgres_address_before_it_opens_a_file() {
+        use super::Driver;
+        let error = <sqlx::Sqlite as Driver>::connect(
+            "postgres://shop:s3cret@db/shop",
+            &crate::PoolOptions::default(),
+        )
+        .await
+        .expect_err("a PostgreSQL address");
+        let rendered = error.to_string();
+        assert!(rendered.contains("built for SQLite"), "{rendered}");
+        assert!(!rendered.contains("unable to open"), "{rendered}");
+    }
+}

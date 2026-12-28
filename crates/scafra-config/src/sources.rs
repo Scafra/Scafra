@@ -10,8 +10,9 @@ use crate::{
     errors::{ConfigError, ConfigProblem},
     imports,
     merge::{
-        config_path_parts, decode_error, merge_properties, merge_yaml, parse_leaf_value,
-        parse_toml, parse_yaml, profile_names, set_path, validate_profile, SOURCE_EXTENSIONS,
+        config_path_parts, decode_error, drop_empty_sections, line_of_key, merge_properties,
+        merge_yaml, parse_leaf_value, parse_toml, parse_yaml, profile_names, set_path,
+        validate_profile, SOURCE_EXTENSIONS,
     },
     schema::{closest, find_unknown, ConfigNamespace, UnknownKey},
 };
@@ -377,6 +378,22 @@ impl ConfigLoader {
             .unwrap_or_else(|| "default".to_owned()))
     }
 
+    /// The profile that was chosen for this run, with [`ConfigLoader::profile`]
+    /// or `SCAFRA_PROFILE`, and not by `scafra.profiles.active` in a file.
+    #[doc(hidden)]
+    pub fn explicit_profile(&self) -> Result<Option<String>, ConfigError> {
+        if let Some(profile) = &self.profile {
+            return Ok(Some(profile.clone()));
+        }
+        env::var_os("SCAFRA_PROFILE")
+            .map(|profile| {
+                profile
+                    .into_string()
+                    .map_err(|_| ConfigError::InvalidProfile)
+            })
+            .transpose()
+    }
+
     /// Loads a domain value using its typed schema. Select `.framework()` for
     /// strict framework namespaces, or use validated `crate::ScafraConfig` loading.
     pub fn load<T>(&self) -> Result<T, ConfigError>
@@ -476,7 +493,7 @@ impl ConfigLoader {
         }
         let mut merged = schema.clone();
         let mut origins = BTreeMap::new();
-        let profile = self.merge_files(&mut merged, &mut origins, &source)?;
+        let profile = self.merge_files(&mut merged, &mut origins, &source, &schema)?;
 
         self.merge_environment(&mut merged, &schema, prefix, &mut origins)?;
         for (values, source) in [
@@ -498,8 +515,9 @@ impl ConfigLoader {
         merged: &mut serde_yaml::Value,
         origins: &mut BTreeMap<String, String>,
         source: &ResolvedSource,
+        schema: &serde_yaml::Value,
     ) -> Result<Option<String>, ConfigError> {
-        self.merge_base_sources(merged, origins, source)?;
+        self.merge_base_sources(merged, origins, source, schema)?;
         let profile = self.profile_from_base(merged)?;
         validate_profile(profile.as_deref())?;
 
@@ -511,10 +529,11 @@ impl ConfigLoader {
                 // Keep its base-source role while reapplying it in the existing
                 // extension order; skipping it would change precedence.
                 let allow_profile_selector = source.is_explicit_base_file(&path);
-                self.merge_file(merged, origins, path, false, allow_profile_selector)?;
+                self.merge_file(merged, origins, path, schema, false, allow_profile_selector)?;
             }
         }
-        for (name, document) in self.imported(merged, &source.directory())? {
+        for (name, mut document) in self.imported(merged, &source.directory())? {
+            drop_empty_sections(&mut document, schema);
             merge_yaml(merged, document, "", &name, origins)?;
         }
         Ok(profile)
@@ -650,7 +669,7 @@ impl ConfigLoader {
         let source = lenient.resolve_source()?;
         let mut merged = serde_yaml::Value::Mapping(serde_yaml::Mapping::new());
         let mut origins = BTreeMap::new();
-        lenient.merge_files(&mut merged, &mut origins, &source)?;
+        lenient.merge_files(&mut merged, &mut origins, &source, &serde_yaml::Value::Null)?;
         let value = key
             .split('.')
             .try_fold(&merged, |value, part| value.get(part));
@@ -759,7 +778,12 @@ impl ConfigLoader {
             find_unknown(&value, &name, self.capabilities, &mut unknown);
         }
         let mut merged = serde_yaml::Value::Mapping(serde_yaml::Mapping::new());
-        lenient.merge_files(&mut merged, &mut BTreeMap::new(), &source)?;
+        lenient.merge_files(
+            &mut merged,
+            &mut BTreeMap::new(),
+            &source,
+            &serde_yaml::Value::Null,
+        )?;
         for (name, document) in lenient.imported(&merged, &source.directory())? {
             find_unknown(&document, &name, self.capabilities, &mut unknown);
         }
@@ -783,19 +807,13 @@ impl ConfigLoader {
         let mut base = serde_yaml::Value::Mapping(serde_yaml::Mapping::new());
         let mut origins = BTreeMap::new();
         let source = self.resolve_source()?;
-        self.merge_base_sources(&mut base, &mut origins, &source)?;
+        self.merge_base_sources(&mut base, &mut origins, &source, &serde_yaml::Value::Null)?;
         self.profile_from_base(&base)
     }
 
     fn profile_from_base(&self, base: &serde_yaml::Value) -> Result<Option<String>, ConfigError> {
-        if let Some(profile) = &self.profile {
-            return Ok(Some(profile.clone()));
-        }
-        if let Some(profile) = env::var_os("SCAFRA_PROFILE") {
-            return profile
-                .into_string()
-                .map(Some)
-                .map_err(|_| ConfigError::InvalidProfile);
+        if let Some(profile) = self.explicit_profile()? {
+            return Ok(Some(profile));
         }
 
         let active = ["scafra", "profiles", "active"]
@@ -862,6 +880,7 @@ impl ConfigLoader {
         target: &mut serde_yaml::Value,
         origins: &mut BTreeMap<String, String>,
         source: &ResolvedSource,
+        schema: &serde_yaml::Value,
     ) -> Result<(), ConfigError> {
         match source {
             ResolvedSource::Directory(directory) => {
@@ -870,13 +889,14 @@ impl ConfigLoader {
                         target,
                         origins,
                         directory.join(format!("application.{extension}")),
+                        schema,
                         false,
                         true,
                     )?;
                 }
             }
             ResolvedSource::File(file) => {
-                self.merge_file(target, origins, file.clone(), true, true)?;
+                self.merge_file(target, origins, file.clone(), schema, true, true)?;
             }
         }
         Ok(())
@@ -929,6 +949,7 @@ impl ConfigLoader {
         target: &mut serde_yaml::Value,
         origins: &mut BTreeMap<String, String>,
         path: PathBuf,
+        schema: &serde_yaml::Value,
         required: bool,
         allow_profile_selector: bool,
     ) -> Result<(), ConfigError> {
@@ -968,6 +989,7 @@ impl ConfigLoader {
             }
         } else {
             let mut value = parse_document(&path, &source)?;
+            drop_empty_sections(&mut value, schema);
             if self.framework_configuration {
                 validate_profile_selector_source(&value, allow_profile_selector)?;
                 validate_framework_input(&value, self.capabilities)?;
@@ -990,6 +1012,11 @@ impl ConfigLoader {
             .filter(|(key, _)| key.starts_with(&prefix))
             .collect::<Vec<_>>();
         variables.sort_by(|left, right| left.0.cmp(&right.0));
+        let ignore_service_links = target
+            .get("startup")
+            .and_then(|startup| startup.get("ignore_service_link_variables"))
+            .and_then(serde_yaml::Value::as_bool)
+            .unwrap_or(true);
 
         for (key, value) in variables {
             let Some(raw_path) = key.strip_prefix(&prefix) else {
@@ -1062,12 +1089,16 @@ impl ConfigLoader {
                     },
                 )
             };
-            if path.is_err() && is_declared(schema, raw_path) {
+            if path.is_err()
+                && (is_declared(schema, raw_path)
+                    || (ignore_service_links && is_service_link(raw_path, &value)))
+            {
                 continue;
             }
+            // The whole name, so that the operator finds the variable.
             let path = path.map_err(|()| ConfigError::InvalidValue {
-                path: raw_path.to_ascii_lowercase(),
-                source_kind: "environment variable name".to_owned(),
+                path: key.clone(),
+                source_kind: UNKNOWN_ENVIRONMENT_NAME.to_owned(),
             })?;
             if origins
                 .get(&path)
@@ -1101,6 +1132,52 @@ impl ConfigLoader {
         }
         Ok(())
     }
+}
+
+const UNKNOWN_ENVIRONMENT_NAME: &str =
+    "environment variable name; it matches no configuration key, or more than one";
+
+/// Kubernetes gives every container variables for each service in its
+/// namespace. For a service called `scafra` they are `SCAFRA_PORT=tcp://…`,
+/// `SCAFRA_PORT_8080_TCP_ADDR`, `SCAFRA_SERVICE_HOST`, `SCAFRA_SERVICE_PORT` and
+/// the like, and for `scafra-api` the same after `SCAFRA_API_`. They are never
+/// settings, so they are not reported as unknown. A name that does match a
+/// key is still read. A bare `…_PORT` counts only with a value such as
+/// `tcp://10.0.0.7:8080`, so that `SCAFRA_PORT=8080`, meant for
+/// `server.port`, is still reported.
+fn is_service_link(raw_path: &str, value: &std::ffi::OsStr) -> bool {
+    let name = raw_path.to_ascii_uppercase();
+    let is_address = value.to_str().is_some_and(|value| {
+        ["tcp://", "udp://", "sctp://"]
+            .iter()
+            .any(|scheme| value.starts_with(scheme))
+    });
+    // The name of the service comes first, and can have `_` in it.
+    std::iter::once(name.as_str())
+        .chain(name.match_indices('_').map(|(index, _)| &name[index + 1..]))
+        .any(|link| is_link_variable(link, is_address))
+}
+
+fn is_link_variable(name: &str, is_address: bool) -> bool {
+    if (name == "PORT" && is_address)
+        || matches!(name, "SERVICE_HOST" | "SERVICE_PORT")
+        || name.starts_with("SERVICE_PORT_")
+    {
+        return true;
+    }
+    // PORT_<number>_<protocol>, optionally with _PROTO, _PORT or _ADDR.
+    let Some(rest) = name.strip_prefix("PORT_") else {
+        return false;
+    };
+    let mut parts = rest.split('_');
+    let number = parts.next().unwrap_or_default();
+    let protocol = parts.next().unwrap_or_default();
+    let field = parts.next();
+    !number.is_empty()
+        && number.bytes().all(|byte| byte.is_ascii_digit())
+        && matches!(protocol, "TCP" | "UDP" | "SCTP")
+        && matches!(field, None | Some("PROTO" | "PORT" | "ADDR"))
+        && parts.next().is_none()
 }
 
 /// Parses a file by its extension, except `.properties`.
@@ -1622,7 +1699,7 @@ where
             .iter()
             .filter(|(origin, _)| **origin == key || key.starts_with(&format!("{origin}.")))
             .max_by_key(|(origin, _)| origin.len())
-            .map(|(_, source)| source.clone());
+            .map(|(_, source)| with_line(source, &key));
         problems.push(ConfigProblem {
             key,
             source,
@@ -1642,6 +1719,25 @@ where
         *target = default;
     }
     Err(ConfigError::Problems(problems))
+}
+
+/// `application.yaml:4` when the key is found on that line of the file, so an
+/// editor can open it there. Other sources, such as `environment`, stay as
+/// they are.
+fn with_line(source: &str, key: &str) -> String {
+    let path = Path::new(source);
+    let is_file = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| SOURCE_EXTENSIONS.contains(&extension))
+        && path.is_file();
+    if !is_file {
+        return source.to_owned();
+    }
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| line_of_key(source, &text, key))
+        .map_or_else(|| source.to_owned(), |line| format!("{source}:{line}"))
 }
 
 // Profile selection is complete before profile-specific files are merged.

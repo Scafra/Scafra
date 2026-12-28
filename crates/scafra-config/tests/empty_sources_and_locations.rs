@@ -1,0 +1,262 @@
+//! Empty files and sections, and where a reported problem is.
+
+use scafra_config::{ConfigError, ConfigLoader, ScafraConfig};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Case {
+    directory: PathBuf,
+    prefix: String,
+    variables: Vec<String>,
+}
+
+impl Case {
+    fn new() -> Self {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/empty-sources-tests")
+            .join(format!("{}-{id}", std::process::id()));
+        fs::create_dir_all(&directory).unwrap();
+        Self {
+            directory,
+            prefix: format!("EMPTY201_{}_{id}", std::process::id()),
+            variables: Vec::new(),
+        }
+    }
+
+    fn loader(&self) -> ConfigLoader {
+        ConfigLoader::new()
+            .config_dir(&self.directory)
+            .env_prefix(&self.prefix)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.directory.join(name), text).unwrap();
+    }
+
+    fn variable(&mut self, suffix: &str, value: &str) -> String {
+        let key = format!("{}_{suffix}", self.prefix);
+        std::env::set_var(&key, value);
+        self.variables.push(key.clone());
+        key
+    }
+
+    fn load(&self) -> Result<ScafraConfig, ConfigError> {
+        self.loader().load_validated::<ScafraConfig>()
+    }
+}
+
+impl Drop for Case {
+    fn drop(&mut self) {
+        for variable in &self.variables {
+            std::env::remove_var(variable);
+        }
+        let _ = fs::remove_dir_all(&self.directory);
+    }
+}
+
+#[test]
+fn an_empty_or_comment_only_file_has_no_values_next_to_the_environment() {
+    for text in ["", "# Nothing here yet.\n", "---\n# Only a comment.\n"] {
+        let mut case = Case::new();
+        case.write("application.yaml", text);
+        case.variable("SERVER_PORT", "9123");
+        let config = case
+            .load()
+            .unwrap_or_else(|error| panic!("{text:?}: {error}"));
+        assert_eq!(config.server.port, 9123, "{text:?}");
+        assert_eq!(config.server.host, "127.0.0.1", "{text:?}");
+    }
+}
+
+#[test]
+fn an_empty_section_keeps_its_defaults_and_takes_the_environment() {
+    let mut case = Case::new();
+    case.write("application.yaml", "server:\nlogging:\n");
+    case.variable("SERVER_PORT", "9124");
+    let config = case.load().unwrap();
+    assert_eq!(config.server.port, 9124);
+    assert_eq!(config.server.host, "127.0.0.1");
+    assert_eq!(config.server.request_timeout_seconds, Some(30));
+}
+
+#[test]
+fn an_empty_profile_file_keeps_the_values_of_the_base_file() {
+    for profile_text in ["", "# For later.\n", "server:\n"] {
+        let mut case = Case::new();
+        case.write(
+            "application.yaml",
+            "scafra:\n  profiles:\n    active: dev\nserver:\n  host: 0.0.0.0\n",
+        );
+        case.write("application-dev.yaml", profile_text);
+        case.variable("SERVER_PORT", "9125");
+        let config = case
+            .load()
+            .unwrap_or_else(|error| panic!("{profile_text:?}: {error}"));
+        assert_eq!(config.server.port, 9125, "{profile_text:?}");
+        assert_eq!(config.server.host, "0.0.0.0", "{profile_text:?}");
+    }
+}
+
+#[test]
+fn a_null_still_clears_a_value_that_is_not_a_section() {
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "scafra:\n  profiles:\n    active: dev\nserver:\n  timeout: 45\n",
+    );
+    case.write("application-dev.yaml", "server:\n  timeout: ~\n");
+    assert_eq!(case.load().unwrap().server.request_timeout_seconds, None);
+}
+
+#[test]
+fn a_value_of_the_wrong_type_names_the_line_of_the_file() {
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "# The server.\nserver:\n  host: 127.0.0.1\n  port: not-a-number\n",
+    );
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains("server.port"), "{rendered}");
+    assert!(rendered.contains("application.yaml:4`"), "{rendered}");
+    assert!(!rendered.contains("not-a-number"), "{rendered}");
+
+    let case = Case::new();
+    case.write(
+        "application.toml",
+        "[server]\nhost = \"127.0.0.1\"\nport = \"x\"\n",
+    );
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains("application.toml:3`"), "{rendered}");
+
+    let case = Case::new();
+    case.write(
+        "application.properties",
+        "server.host=127.0.0.1\nserver.port=x\n",
+    );
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains("application.properties:2`"), "{rendered}");
+}
+
+#[test]
+fn a_key_that_appears_twice_names_its_second_line() {
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "server:\n  port: 1\n  host: 127.0.0.1\n  port: 2\n",
+    );
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains("at line 4 (`port`)"), "{rendered}");
+    assert!(rendered.contains("a key appears twice"), "{rendered}");
+
+    let case = Case::new();
+    case.write(
+        "application.yaml",
+        "# Settings.\nserver:\n  port: 1\nlogging:\n  level: info\nserver:\n  host: 127.0.0.1\n",
+    );
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains("at line 6 (`server`)"), "{rendered}");
+}
+
+#[test]
+fn a_timeout_out_of_range_is_reported_with_the_name_in_the_file() {
+    let case = Case::new();
+    case.write("application.yaml", "server:\n  timeout: 0\n");
+    let error = case.load().unwrap_err();
+    let details = error.report().join("\n");
+    assert!(details.contains("server.timeout"), "{details}");
+    assert!(!details.contains("request_timeout_seconds"), "{details}");
+}
+
+#[test]
+fn an_unknown_environment_variable_is_named_in_full() {
+    let mut case = Case::new();
+    let name = case.variable("SERVER_PROT", "9000");
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains(&format!("`{name}`")), "{rendered}");
+    assert!(!rendered.contains("9000"), "{rendered}");
+}
+
+#[test]
+fn kubernetes_service_links_are_not_settings() {
+    let mut case = Case::new();
+    case.variable("PORT", "tcp://10.0.0.7:8080");
+    case.variable("PORT_8080_TCP", "tcp://10.0.0.7:8080");
+    case.variable("PORT_8080_TCP_PROTO", "tcp");
+    case.variable("PORT_8080_TCP_PORT", "8080");
+    case.variable("PORT_8080_TCP_ADDR", "10.0.0.7");
+    case.variable("SERVICE_HOST", "10.0.0.7");
+    case.variable("SERVICE_PORT", "8080");
+    case.variable("SERVICE_PORT_HTTP", "8080");
+    let config = case.load().unwrap();
+    assert_eq!(config.server.port, 8080);
+
+    // A service whose name has more words, such as `scafra-api`.
+    let mut case = Case::new();
+    case.variable("API_PORT", "tcp://10.0.0.8:80");
+    case.variable("API_PORT_80_TCP_ADDR", "10.0.0.8");
+    case.variable("API_SERVICE_HOST", "10.0.0.8");
+    case.variable("API_SERVICE_PORT", "80");
+    assert_eq!(case.load().unwrap().server.port, 8080);
+
+    // A name that only looks like one is still a mistake, and so is a port
+    // number that was meant for `server.port`.
+    for (suffix, value) in [
+        ("PORT_HTTP", "8080"),
+        ("PORT", "8080"),
+        ("SEVER_PORT", "8080"),
+    ] {
+        let mut case = Case::new();
+        let name = case.variable(suffix, value);
+        let rendered = case.load().unwrap_err().to_string();
+        assert!(rendered.contains(&format!("`{name}`")), "{rendered}");
+    }
+}
+
+#[test]
+fn service_links_are_reported_when_configured_so() {
+    let mut case = Case::new();
+    case.write(
+        "application.yaml",
+        "startup:\n  ignore_service_link_variables: false\n",
+    );
+    let name = case.variable("SERVICE_HOST", "10.0.0.7");
+    let rendered = case.load().unwrap_err().to_string();
+    assert!(rendered.contains(&format!("`{name}`")), "{rendered}");
+}
+
+#[test]
+fn the_new_startup_and_data_keys_have_safe_defaults_and_can_be_set() {
+    let case = Case::new();
+    let config = case.load().unwrap();
+    assert!(!config.startup.allow_development_profile_in_release);
+    assert!(config.startup.warn_missing_profile_file);
+    assert!(config.startup.reject_unknown_commands);
+    assert!(config.startup.ignore_service_link_variables);
+    #[cfg(feature = "data")]
+    {
+        assert_eq!(config.data.log_error_detail, None);
+        assert_eq!(config.data.logs_error_detail(), cfg!(debug_assertions));
+    }
+
+    let case = Case::new();
+    let mut text = String::from(
+        "startup:\n  allow_development_profile_in_release: true\n  warn_missing_profile_file: false\n  reject_unknown_commands: false\n  ignore_service_link_variables: false\n",
+    );
+    if cfg!(feature = "data") {
+        text.push_str("data:\n  log_error_detail: false\n");
+    }
+    case.write("application.yaml", &text);
+    let config = case.load().unwrap();
+    assert!(config.startup.allow_development_profile_in_release);
+    assert!(!config.startup.warn_missing_profile_file);
+    assert!(!config.startup.reject_unknown_commands);
+    assert!(!config.startup.ignore_service_link_variables);
+    #[cfg(feature = "data")]
+    assert!(!config.data.logs_error_detail());
+}

@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use scafra_foundation::ProblemDetails;
 
 /// Why a database operation failed.
@@ -162,16 +164,51 @@ impl From<DataError> for scafra_web::AppError {
     fn from(error: DataError) -> Self {
         let problem = error.problem();
         if problem.status >= 500 {
-            tracing::debug!(detail = %error, "database error detail");
-            tracing::error!(
-                error_kind = "database",
-                code = database_code(&error).as_deref(),
-                reason = reason(&error),
-                "a database operation failed; see `scafra explain {}`",
-                error.code()
-            );
+            log_failure(&error);
         }
+        // The answer never has the text of the database.
         Self::Problem(problem.into())
+    }
+}
+
+/// Whether the log of a failure has the text of the database. One value for
+/// the process, as `data.log_error_detail` is: errors become answers where no
+/// configuration is at hand. Until startup sets it, debug builds only.
+static LOG_ERROR_DETAIL: AtomicBool = AtomicBool::new(cfg!(debug_assertions));
+
+/// Applies `data.log_error_detail`. Called once at startup.
+#[doc(hidden)]
+pub fn log_error_detail(enabled: bool) {
+    LOG_ERROR_DETAIL.store(enabled, Ordering::Relaxed);
+}
+
+/// Logs a failure that the client only sees as a 500 or 503.
+///
+/// The text of the database, such as `relation "x" does not exist`, can hold
+/// values from a statement or a row. With `data.log_error_detail`, which is on
+/// in debug builds unless set, it is in the same entry. Without it, it is only
+/// at the level `debug`, and the entry at `error` has the code alone.
+#[cfg(feature = "web")]
+fn log_failure(error: &DataError) {
+    let code = database_code(error);
+    if LOG_ERROR_DETAIL.load(Ordering::Relaxed) {
+        tracing::error!(
+            error_kind = "database",
+            code = code.as_deref(),
+            reason = reason(error),
+            detail = %error,
+            "a database operation failed; see `scafra explain {}`",
+            error.code()
+        );
+    } else {
+        tracing::debug!(detail = %error, "database error detail");
+        tracing::error!(
+            error_kind = "database",
+            code = code.as_deref(),
+            reason = reason(error),
+            "a database operation failed; see `scafra explain {}`",
+            error.code()
+        );
     }
 }
 
@@ -215,5 +252,84 @@ fn database_code(error: &DataError) -> Option<String> {
 impl From<scafra_foundation::resilience::Rejected> for DataError {
     fn from(rejected: scafra_foundation::resilience::Rejected) -> Self {
         Self::Other(rejected.into())
+    }
+}
+
+#[cfg(all(test, feature = "web"))]
+mod tests {
+    use super::DataError;
+    use std::sync::{Arc, Mutex};
+    use tracing::{
+        field::{Field, Visit},
+        span, Event, Level, Metadata, Subscriber,
+    };
+
+    /// Keeps the fields of each event at the level `error`.
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<String>>>);
+
+    impl Visit for Recorder {
+        fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+            if let Ok(mut lines) = self.0.lock() {
+                lines.push(format!("{}={value:?}", field.name()));
+            }
+        }
+    }
+
+    impl Subscriber for Recorder {
+        fn enabled(&self, _: &Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &span::Attributes<'_>) -> span::Id {
+            span::Id::from_u64(1)
+        }
+        fn record(&self, _: &span::Id, _: &span::Record<'_>) {}
+        fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
+        fn event(&self, event: &Event<'_>) {
+            if *event.metadata().level() == Level::ERROR {
+                event.record(&mut self.clone());
+            }
+        }
+        fn enter(&self, _: &span::Id) {}
+        fn exit(&self, _: &span::Id) {}
+    }
+
+    fn logged_and_answered(error: DataError) -> (String, String) {
+        let recorder = Recorder::default();
+        let answer = tracing::subscriber::with_default(recorder.clone(), || {
+            scafra_web::AppError::from(error)
+        });
+        let logged = recorder
+            .0
+            .lock()
+            .map(|lines| lines.join("\n"))
+            .unwrap_or_default();
+        let scafra_web::AppError::Problem(problem) = answer else {
+            panic!("a database error is a problem");
+        };
+        (logged, format!("{problem:?}"))
+    }
+
+    /// The only test that changes the setting of the process.
+    #[test]
+    fn the_log_has_the_text_of_the_database_when_configured_but_the_answer_never() {
+        let missing = || DataError::Schema(r#"relation "orders" does not exist"#.to_owned());
+        // The default, before startup applies `data.log_error_detail`.
+        let (logged, answered) = logged_and_answered(missing());
+        assert!(logged.contains("SCF0604"), "{logged}");
+        assert_eq!(
+            logged.contains(r#"relation "orders" does not exist"#),
+            cfg!(debug_assertions),
+            "{logged}"
+        );
+        assert!(!answered.contains("orders"), "{answered}");
+
+        for enabled in [true, false] {
+            super::log_error_detail(enabled);
+            let (logged, answered) = logged_and_answered(missing());
+            assert_eq!(logged.contains("orders"), enabled, "{logged}");
+            assert!(!answered.contains("orders"), "{answered}");
+        }
+        super::log_error_detail(cfg!(debug_assertions));
     }
 }

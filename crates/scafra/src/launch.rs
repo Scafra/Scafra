@@ -199,6 +199,75 @@ fn describe(program: &Program, context: &GraphContext) {
     }
 }
 
+/// The words that a web program understands as its first argument. Without
+/// one it starts the server.
+#[cfg(any(test, feature = "web"))]
+fn commands() -> Vec<&'static str> {
+    let mut commands = Vec::new();
+    if cfg!(feature = "data") {
+        commands.push("migrate");
+    }
+    // For the `scafra` tool.
+    commands.extend(["scafra:describe", "scafra:startup", "scafra:seed"]);
+    if cfg!(feature = "data") {
+        commands.extend([
+            "scafra:migrate",
+            "scafra:status",
+            "scafra:tables",
+            "scafra:reset",
+        ]);
+    }
+    commands
+}
+
+/// Why `command` is not one that the program knows, or `None` when it is.
+/// Options such as `--json` belong to a command and are not checked here.
+#[cfg(any(test, feature = "web"))]
+fn unknown_command(command: &str, commands: &[&str]) -> Option<String> {
+    if command.starts_with('-') || commands.contains(&command) {
+        return None;
+    }
+    let suggestion = scafra_config::closest(command, commands.iter().copied())
+        .map(|close| format!(" Did you mean `{close}`?"))
+        .unwrap_or_default();
+    let known = commands
+        .iter()
+        .filter(|command| !command.starts_with("scafra:"))
+        .map(|command| format!("`{command}`"))
+        .collect::<Vec<_>>();
+    let known = if known.is_empty() {
+        "It has no commands of its own.".to_owned()
+    } else {
+        format!("Its commands are {}.", known.join(", "))
+    };
+    Some(format!(
+        "`{command}` is not a command of this program.{suggestion}\n{known} Without a command it starts the server. Settings are written like `--server.port=9000`."
+    ))
+}
+
+/// Ends the process when the first argument is no command, instead of
+/// starting the server: a misspelled command in a deployment would otherwise
+/// leave a server running where a task was meant to end.
+/// `startup.reject_unknown_commands: false` leaves the arguments to the
+/// application. A configuration that cannot be read keeps the default, and is
+/// reported after this.
+#[cfg(feature = "web")]
+fn reject_unknown_command(context: &GraphContext) {
+    let Some(command) = arguments().get(1) else {
+        return;
+    };
+    let reject = context
+        .config()
+        .map_or(true, |config| config.startup.reject_unknown_commands);
+    if !reject {
+        return;
+    }
+    if let Some(message) = unknown_command(command, &commands()) {
+        eprintln!("{message}");
+        exit(2);
+    }
+}
+
 /// `<application> migrate`. The providers of further databases run their
 /// migrations when they are asked for.
 pub(crate) fn asks_for_migrations() -> bool {
@@ -316,12 +385,28 @@ fn check_configuration(context: &GraphContext, check: fn(&GraphContext) -> Vec<C
     #[cfg(feature = "telemetry")]
     settings.extend(crate::telemetry::settings(context).err());
     let mut lines = unknown.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // A configuration that cannot be read keeps the safe defaults; its
+    // problems are listed below.
+    let startup = context
+        .config()
+        .map(|config| config.startup.clone())
+        .unwrap_or_default();
+    let profiles =
+        crate::safety::check_profiles(context.loader(), &startup, !cfg!(debug_assertions));
+    for warning in &profiles.warnings {
+        eprintln!("Scafra warning: {warning}");
+    }
+    lines.extend(profiles.problems);
     if let (true, Ok(config)) = (is_production(context), context.config()) {
         lines.extend(crate::safety::production_problems(config));
         #[cfg(feature = "devui")]
         lines.extend(crate::devui::problem(context));
     }
     if lines.is_empty() && framework.is_none() && settings.is_empty() {
+        #[cfg(feature = "data")]
+        if let Ok(config) = context.config() {
+            scafra_data::__private::log_error_detail(config.data.logs_error_detail());
+        }
         return;
     }
     for error in framework.into_iter().chain(settings) {
@@ -396,6 +481,7 @@ where
     let result = runtime.block_on(async {
         let started = Instant::now();
         let context = GraphContext::new(read_arguments(prepare.await));
+        reject_unknown_command(&context);
         context.set_program(program);
         describe(program, &context);
         check_configuration(&context, program.check);
@@ -593,5 +679,34 @@ async fn stop_requested() {
     tokio::select! {
         () = interrupt => {}
         () = terminate => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{commands, unknown_command};
+
+    #[test]
+    fn a_misspelled_command_is_named_with_the_right_one() {
+        let commands = ["migrate", "scafra:describe", "scafra:migrate"];
+        let message = unknown_command("migrere", &commands).expect("unknown");
+        assert!(message.contains("`migrere` is not a command"), "{message}");
+        assert!(message.contains("Did you mean `migrate`?"), "{message}");
+        assert!(message.contains("Its commands are `migrate`."), "{message}");
+        for known in ["migrate", "scafra:migrate", "--json", "-v"] {
+            assert_eq!(unknown_command(known, &commands), None, "{known}");
+        }
+        let message = unknown_command("serve", &["scafra:describe"]).expect("unknown");
+        assert!(message.contains("no commands of its own"), "{message}");
+    }
+
+    #[test]
+    fn the_commands_of_the_scafra_tool_are_known() {
+        let commands = commands();
+        for command in ["scafra:describe", "scafra:startup", "scafra:seed"] {
+            assert!(commands.contains(&command), "{command}");
+        }
+        assert_eq!(commands.contains(&"migrate"), cfg!(feature = "data"));
+        assert_eq!(commands.contains(&"scafra:status"), cfg!(feature = "data"));
     }
 }
