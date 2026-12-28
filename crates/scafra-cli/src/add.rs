@@ -12,7 +12,7 @@ use clap::ValueEnum;
 use crate::{
     ci::{Ci, Database},
     project::Project,
-    templates::{HTMX, HTMX_LICENSE},
+    templates::{HEALTH_CONTROLLER, HEALTH_CONTROLLER_PATH, HTMX, HTMX_LICENSE},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -752,6 +752,9 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
         if part.is_database() {
             add_build_script(&mut project)?;
         }
+        if *part == Part::Actuator {
+            remove_generated_health_route(&project)?;
+        }
         project.save_manifest()?;
         add_settings(&project.configuration(), recipe.settings)?;
         if !recipe.development.is_empty() {
@@ -775,6 +778,28 @@ fn add_build_script(project: &mut Project) -> Result<()> {
     fs::write(&path, include_str!("../templates/crud/build.rs.txt"))
         .with_context(|| format!("could not write {}", path.display()))?;
     println!("build.rs: a new migration starts a new build");
+    Ok(())
+}
+
+/// `scafra-actuator` answers `GET /health`, and an application with two routes
+/// for it does not start. `scafra new --kind service` wrote one: it goes when
+/// it is as it was written, and otherwise the developer is told.
+fn remove_generated_health_route(project: &Project) -> Result<()> {
+    let path = project.root().join(HEALTH_CONTROLLER_PATH);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
+    // Git on Windows may have given it other line ends.
+    if text.replace("\r\n", "\n") == HEALTH_CONTROLLER {
+        fs::remove_file(&path).with_context(|| format!("could not remove {}", path.display()))?;
+        println!("{HEALTH_CONTROLLER_PATH}: removed, as `scafra-actuator` answers GET /health");
+    } else if text.contains("\"/health\"") {
+        println!(
+            "{HEALTH_CONTROLLER_PATH}: remove its route GET /health, which `scafra-actuator` answers now; the application does not start with both. Or leave `health` out of `actuator.endpoints`."
+        );
+    }
     Ok(())
 }
 

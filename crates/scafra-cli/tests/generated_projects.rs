@@ -353,6 +353,73 @@ fn a_part_added_in_a_workspace_is_written_in_its_root() {
     }
 }
 
+/// What `scafra new --kind service` wrote in 2.0.0 and 2.0.1.
+const HEALTH_CONTROLLER_OF_2_0: &str = r#"use scafra::prelude::*;
+
+#[controller("/")]
+pub struct HealthController;
+
+#[routes]
+impl HealthController {
+    #[get("/health")]
+    pub async fn health(&self) -> &'static str {
+        "ok"
+    }
+}
+"#;
+
+/// `scafra-actuator` answers `GET /health`, and a service with a route of its
+/// own for it did not start (#32). The route that `scafra new` wrote goes; one
+/// that the developer changed stays, and the command says what to remove.
+#[test]
+fn adding_the_actuator_to_a_service_removes_its_generated_health_route() {
+    let workspace = TestWorkspace::new("actuator-health");
+    let controller = "src/main/controllers/health_controller.rs";
+
+    let service = workspace.root.join("service");
+    run_cli(&["new", service.to_str().unwrap(), "--kind", "service"]);
+    assert_eq!(
+        fs::read_to_string(service.join(controller)).unwrap(),
+        HEALTH_CONTROLLER_OF_2_0
+    );
+    let added = cli_output(&service, &["add", "actuator"]);
+    assert_success("scafra add", &["add", "actuator"], &added);
+    assert!(!service.join(controller).exists());
+    assert!(
+        text(&added.stdout).contains(&format!("{controller}: removed")),
+        "{}",
+        text(&added.stdout)
+    );
+
+    // Also with the line ends of Git on Windows.
+    let windows = workspace.root.join("windows");
+    run_cli(&["new", windows.to_str().unwrap(), "--kind", "service"]);
+    fs::write(
+        windows.join(controller),
+        HEALTH_CONTROLLER_OF_2_0.replace('\n', "\r\n"),
+    )
+    .unwrap();
+    assert_success(
+        "scafra add",
+        &["add", "actuator"],
+        &cli_output(&windows, &["add", "actuator"]),
+    );
+    assert!(!windows.join(controller).exists());
+
+    let changed = workspace.root.join("changed");
+    run_cli(&["new", changed.to_str().unwrap(), "--kind", "service"]);
+    let own = HEALTH_CONTROLLER_OF_2_0.replace("\"ok\"", "\"fine\"");
+    fs::write(changed.join(controller), &own).unwrap();
+    let added = cli_output(&changed, &["add", "actuator"]);
+    assert_success("scafra add", &["add", "actuator"], &added);
+    assert_eq!(fs::read_to_string(changed.join(controller)).unwrap(), own);
+    assert!(
+        text(&added.stdout).contains(&format!("{controller}: remove its route GET /health")),
+        "{}",
+        text(&added.stdout)
+    );
+}
+
 /// When the root does not have `scafra`, nothing is written.
 #[test]
 fn a_part_is_not_added_when_the_root_of_the_workspace_lacks_scafra() {
