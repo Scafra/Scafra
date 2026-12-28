@@ -144,12 +144,13 @@ fn supervise(manifest_dir: &str) {
     if std::env::var_os("SCAFRA_DEV_CHILD").is_some() {
         follow_parent();
     }
+    // A question for help is answered once and is not watched.
     if cfg!(debug_assertions)
         && std::env::var_os("SCAFRA_DEV_CHILD").is_none()
         && std::env::var("SCAFRA_DEV_RELOAD").as_deref() != Ok("false")
         && std::env::args()
             .skip(1)
-            .all(|argument| argument.starts_with("--"))
+            .all(|argument| argument.starts_with("--") && !is_help(&argument))
     {
         exit(match std::env::current_exe() {
             Ok(executable) => run_dev_supervisor(manifest_dir, executable),
@@ -256,6 +257,51 @@ fn edit_distance(left: &str, right: &str) -> usize {
     previous[right.len()]
 }
 
+/// `--help`, `-h` or `help`.
+fn is_help(argument: &str) -> bool {
+    matches!(argument, "--help" | "-h" | "help")
+}
+
+/// What `<program> --help` prints: the commands and how settings are written.
+/// `None` when `argument` asks for something else, or when `mode` is `none`,
+/// which leaves every argument, also `--help`, to the application.
+#[cfg(any(test, feature = "web"))]
+fn help(
+    argument: &str,
+    program: &str,
+    commands: &[&str],
+    mode: scafra_config::UnknownCommands,
+) -> Option<String> {
+    if !is_help(argument) || mode == scafra_config::UnknownCommands::None {
+        return None;
+    }
+    let mut text = format!(
+        "Usage: {program} [COMMAND] [--KEY=VALUE]...\n\nWithout a command it starts the server.\n"
+    );
+    let commands = commands
+        .iter()
+        .filter(|command| !command.starts_with("scafra:"))
+        .collect::<Vec<_>>();
+    if !commands.is_empty() {
+        text.push_str("\nCommands:\n");
+        for command in commands {
+            let purpose = match *command {
+                "migrate" => "Runs the database migrations and ends",
+                _ => "",
+            };
+            text.push_str(&format!("  {command:<10}{purpose}\n"));
+        }
+    }
+    text.push_str(
+        "\nSettings, each of which wins over the ones below it:
+  --server.port=9000          on the command line, a key with a dot and `=`
+  SCAFRA_SERVER_PORT=9000     in the environment
+  application-<profile>.yaml  in the files of the active profile, as in SCAFRA_PROFILE=prod
+  application.yaml            in the files: also .yml, .toml and .properties",
+    );
+    Some(text)
+}
+
 /// Why `command` stops the program, or `None` when it is a command, an option
 /// such as `--json`, or an argument that `mode` leaves to the application.
 #[cfg(any(test, feature = "web"))]
@@ -298,6 +344,9 @@ fn unknown_command(
 /// `startup.reject_unknown_commands` selects which arguments stop it
 /// (`typos`, `all` or `none`). A configuration that cannot be read keeps the
 /// default, and is reported after this.
+///
+/// `--help`, `-h` and `help` print the commands and how settings are written,
+/// and end the process with 0, unless the mode is `none`.
 #[cfg(feature = "web")]
 fn reject_unknown_command(context: &GraphContext) {
     let Some(command) = arguments().get(1) else {
@@ -307,6 +356,17 @@ fn reject_unknown_command(context: &GraphContext) {
         .config()
         .map(|config| config.startup.reject_unknown_commands)
         .unwrap_or_default();
+    let program = arguments()
+        .first()
+        .and_then(|path| std::path::Path::new(path).file_name())
+        .map_or_else(
+            || "<program>".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+    if let Some(text) = help(command, &program, &commands(), mode) {
+        println!("{text}");
+        exit(0);
+    }
     if let Some(message) = unknown_command(command, &commands(), mode) {
         eprintln!("{message}");
         exit(2);
@@ -729,7 +789,7 @@ async fn stop_requested() {
 
 #[cfg(test)]
 mod tests {
-    use super::{commands, unknown_command};
+    use super::{commands, help, unknown_command};
     use scafra_config::UnknownCommands;
 
     #[test]
@@ -777,6 +837,46 @@ mod tests {
         for argument in ["migrere", "serve"] {
             assert_eq!(
                 unknown_command(argument, &commands, UnknownCommands::None),
+                None,
+                "{argument}"
+            );
+        }
+    }
+
+    #[test]
+    fn help_shows_the_commands_and_the_settings_unless_the_mode_is_none() {
+        let commands = ["migrate", "scafra:describe", "scafra:migrate"];
+        for argument in ["--help", "-h", "help"] {
+            for mode in [UnknownCommands::Typos, UnknownCommands::All] {
+                let text = help(argument, "shop", &commands, mode).expect(argument);
+                assert!(text.starts_with("Usage: shop [COMMAND]"), "{text}");
+                assert!(text.contains("starts the server"), "{text}");
+                assert!(
+                    text.contains("  migrate   Runs the database migrations"),
+                    "{text}"
+                );
+                assert!(!text.contains("scafra:"), "{text}");
+                assert!(text.contains("--server.port=9000"), "{text}");
+                assert!(text.contains("SCAFRA_SERVER_PORT=9000"), "{text}");
+                assert!(text.contains(".toml"), "{text}");
+            }
+            // The application reads its own arguments, and so its own help.
+            assert_eq!(
+                help(argument, "shop", &commands, UnknownCommands::None),
+                None
+            );
+        }
+        let text = help(
+            "--help",
+            "shop",
+            &["scafra:describe"],
+            UnknownCommands::Typos,
+        )
+        .expect("help");
+        assert!(!text.contains("Commands:"), "{text}");
+        for argument in ["--helps", "helpme", "--json", "migrate", "Help"] {
+            assert_eq!(
+                help(argument, "shop", &commands, UnknownCommands::Typos),
                 None,
                 "{argument}"
             );
