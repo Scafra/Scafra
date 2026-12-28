@@ -213,8 +213,9 @@ async fn price(&self, item: ItemId) -> Result<Price, PriceError>
 
 `last_known` takes the same arguments, and then the error. The error of a
 function with a circuit breaker or a limit is made from
-`scafra::resilience::Rejected`: write `#[error(transparent)]` and `#[from]` on a
-variant of it. Arguments are cloned, because the function can run several times.
+`scafra::resilience::Rejected`: write `#[error("{0}")]` and `#[from]` on a
+variant of it, so that it stays among the sources and `#[on_message]` sees an
+open circuit. Arguments are cloned, because the function can run several times.
 
 ## SCF0210 A route is not written correctly
 
