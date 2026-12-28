@@ -10,7 +10,7 @@ use http_body_util::BodyExt;
 use scafra_foundation::{ShutdownPolicy, ShutdownReason};
 use scafra_web::{
     finish_managed_router, serve_finalized_listener_with_shutdown, with_request_body_limit,
-    with_request_timeout, RouterOptions,
+    with_request_timeout, ConnectionOptions, OverflowOptions, RouterOptions,
 };
 use std::{
     collections::VecDeque,
@@ -219,17 +219,26 @@ async fn route_layers_tighten_and_cannot_raise_global_ceiling() {
     assert!(with_request_body_limit(routes(), 0).is_err());
 }
 
-async fn start(
-    options: RouterOptions,
-    router: Router,
-) -> (
+type Started = (
     std::net::SocketAddr,
     oneshot::Sender<ShutdownReason>,
     tokio::task::JoinHandle<Result<scafra_web::ServerOutcome, scafra_web::ServerError>>,
-) {
+);
+async fn start(options: RouterOptions, router: Router) -> Started {
+    start_with(options, OverflowOptions::default(), router).await
+}
+/// Connections over the limit wait in the backlog, as in 2.0.1.
+fn waiting() -> OverflowOptions {
+    let mut overflow = OverflowOptions::default();
+    overflow.reject = false;
+    overflow
+}
+async fn start_with(options: RouterOptions, overflow: OverflowOptions, router: Router) -> Started {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let router = finish_managed_router(router, &[], &options).unwrap();
+    let router = finish_managed_router(router, &[], &options)
+        .unwrap()
+        .with_overflow(overflow);
     let (tx, rx) = oneshot::channel();
     let server = tokio::spawn(serve_finalized_listener_with_shutdown(
         listener,
@@ -467,7 +476,7 @@ async fn http2_and_peer_information_are_preserved() {
 async fn admission_ceiling_defers_next_connection_until_slot_is_released() {
     let mut options = RouterOptions::default();
     options.connection.max_connections = 1;
-    let (address, tx, server) = start(options, routes()).await;
+    let (address, tx, server) = start_with(options, waiting(), routes()).await;
     let mut occupied = TcpStream::connect(address).await.unwrap();
     occupied
         .write_all(b"GET /peer HTTP/1.1\r\nHost: local")
@@ -494,6 +503,174 @@ async fn admission_ceiling_defers_next_connection_until_slot_is_released() {
     assert!(String::from_utf8(bytes)
         .unwrap()
         .starts_with("HTTP/1.1 200"));
+    tx.send(ShutdownReason::ApplicationRequest).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+/// Opens a connection that takes one of the admitted slots.
+async fn occupy(address: std::net::SocketAddr) -> TcpStream {
+    let mut occupied = TcpStream::connect(address).await.unwrap();
+    occupied
+        .write_all(b"GET /peer HTTP/1.1\r\nHost: local")
+        .await
+        .unwrap();
+    occupied
+}
+
+#[test]
+fn connections_are_admitted_by_the_ten_thousand_and_overflow_is_answered() {
+    assert_eq!(ConnectionOptions::default().max_connections, 10_000);
+    let overflow = OverflowOptions::default();
+    assert!(overflow.reject);
+    assert_eq!(overflow.max_connections, 128);
+    assert_eq!(overflow.retry_after, Duration::from_secs(1));
+    assert_eq!(overflow.timeout, Duration::from_secs(1));
+    assert!(overflow.validate().is_ok());
+    for change in [
+        |overflow: &mut OverflowOptions| overflow.max_connections = 0,
+        |overflow: &mut OverflowOptions| overflow.max_connections = 100_001,
+        |overflow: &mut OverflowOptions| overflow.timeout = Duration::ZERO,
+        |overflow: &mut OverflowOptions| overflow.timeout = Duration::from_secs(61),
+        |overflow: &mut OverflowOptions| overflow.retry_after = Duration::from_secs(86401),
+    ] {
+        let mut overflow = OverflowOptions::default();
+        change(&mut overflow);
+        assert!(overflow.validate().is_err(), "{overflow:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_connection_over_the_limit_is_answered_503_and_closed_at_once() {
+    let mut options = RouterOptions::default();
+    options.connection.max_connections = 2;
+    let mut overflow = OverflowOptions::default();
+    overflow.retry_after = Duration::from_secs(7);
+    let (address, tx, server) = start_with(options, overflow, routes()).await;
+    let first = occupy(address).await;
+    let second = occupy(address).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut third = TcpStream::connect(address).await.unwrap();
+    third
+        .write_all(b"GET /peer HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let mut bytes = Vec::new();
+    tokio::time::timeout(Duration::from_secs(2), third.read_to_end(&mut bytes))
+        .await
+        .expect("a connection over the limit must be answered, not left waiting")
+        .unwrap();
+    let answer = String::from_utf8(bytes).unwrap();
+    assert!(
+        answer.starts_with("HTTP/1.1 503 Service Unavailable\r\n"),
+        "{answer}"
+    );
+    assert!(answer.contains("\r\nretry-after: 7\r\n"), "{answer}");
+    assert!(answer.contains("\r\nconnection: close\r\n"), "{answer}");
+    assert!(answer.contains("\r\ncontent-length: 0\r\n"), "{answer}");
+    assert!(answer.ends_with("\r\n\r\n"), "{answer}");
+    // A slot that is freed is used again.
+    drop(first);
+    // The slot is free once the server has seen the close.
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let answer = tcp(
+            address,
+            b"GET /peer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        if answer.starts_with("HTTP/1.1 200") {
+            break;
+        }
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert!(std::time::Instant::now() < deadline, "the slot stays taken");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(second);
+    tx.send(ShutdownReason::ApplicationRequest).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn the_503_survives_a_body_that_is_never_read() {
+    let mut options = RouterOptions::default();
+    options.connection.max_connections = 1;
+    let (address, tx, server) = start(options, routes()).await;
+    let occupied = occupy(address).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut request =
+        b"POST /raw HTTP/1.1\r\nHost: localhost\r\nContent-Length: 40000\r\n\r\n".to_vec();
+    request.extend(std::iter::repeat_n(b'x', 40000));
+    // Unread bytes at close would reset the connection and lose the answer.
+    let answer = tcp_refused(address, request).await;
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    drop(occupied);
+    tx.send(ShutdownReason::ApplicationRequest).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn http2_over_the_limit_is_told_that_no_stream_was_handled() {
+    let mut options = RouterOptions::default();
+    options.connection.max_connections = 1;
+    let (address, tx, server) = start(options, routes()).await;
+    let occupied = occupy(address).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let stream = TcpStream::connect(address).await.unwrap();
+    let (mut sender, connection) = hyper::client::conn::http2::handshake(
+        hyper_util::rt::TokioExecutor::new(),
+        hyper_util::rt::TokioIo::new(stream),
+    )
+    .await
+    .unwrap();
+    let client = tokio::spawn(connection);
+    let response = tokio::time::timeout(
+        Duration::from_secs(2),
+        sender.send_request(
+            HttpRequest::get(format!("http://{address}/peer"))
+                .body(Body::empty())
+                .unwrap(),
+        ),
+    )
+    .await
+    .expect("HTTP/2 over the limit must be answered, not left waiting");
+    let error = response.unwrap_err();
+    assert!(format!("{error:?}").contains("REFUSED_STREAM"), "{error:?}");
+    let _ = client.await;
+    drop(occupied);
+    tx.send(ShutdownReason::ApplicationRequest).unwrap();
+    server.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn overflow_budget_is_bounded_and_slow_overflow_clients_are_cut_off() {
+    let mut options = RouterOptions::default();
+    options.connection.max_connections = 1;
+    let mut overflow = OverflowOptions::default();
+    overflow.max_connections = 1;
+    overflow.timeout = Duration::from_secs(1);
+    let (address, tx, server) = start_with(options, overflow, routes()).await;
+    let occupied = occupy(address).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    // Sends nothing, so it keeps the only slot for answers until its time is up.
+    let mut silent = TcpStream::connect(address).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let mut extra = TcpStream::connect(address).await.unwrap();
+    let _ = extra
+        .write_all(b"GET /peer HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await;
+    let mut bytes = Vec::new();
+    let read = tokio::time::timeout(Duration::from_millis(500), extra.read_to_end(&mut bytes))
+        .await
+        .expect("a connection over the budget is closed at once");
+    // Closed without an answer: an end or a reset.
+    assert!(read.is_err() || bytes.is_empty(), "{bytes:?}");
+    let started = std::time::Instant::now();
+    let read = tokio::time::timeout(Duration::from_secs(3), silent.read_to_end(&mut bytes))
+        .await
+        .expect("a silent connection over the limit is closed after the timeout");
+    assert!(read.is_err() || bytes.is_empty());
+    assert!(started.elapsed() < Duration::from_millis(1500));
+    drop(occupied);
     tx.send(ShutdownReason::ApplicationRequest).unwrap();
     server.await.unwrap().unwrap();
 }
@@ -766,7 +943,7 @@ async fn upgraded_sockets_retain_admission_capacity_until_application_releases_i
         .route("/", get(|| async { "admitted" }));
     let mut options = RouterOptions::default();
     options.connection.max_connections = 1;
-    let (address, tx, server) = start(options, router).await;
+    let (address, tx, server) = start_with(options, waiting(), router).await;
     let mut first = TcpStream::connect(address).await.unwrap();
     first.write_all(b"GET /upgrade HTTP/1.1\r\nHost: localhost\r\nConnection: upgrade\r\nUpgrade: test\r\n\r\n").await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), ready.notified())

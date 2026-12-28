@@ -149,7 +149,7 @@ fn generated_configuration_exposes_runtime_resource_defaults() {
         "max_request_body_bytes: 1048576",
         "header_read_timeout_seconds: 10",
         "idle_timeout_seconds: 60",
-        "max_connections: 1024",
+        "max_connections: 10000",
         "max_header_bytes: 32768",
         "http1_keep_alive: true",
         "grace_period_seconds: 30",

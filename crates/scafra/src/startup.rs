@@ -380,10 +380,12 @@ where
             reason
         }
     };
-    let (result, reason) = match web::serve_application(
+    let (result, reason) = match web::serve_application_with_admission(
         address,
         deadline.drain_policy(delay),
         options,
+        overflow_options(&config),
+        config.server.listen_backlog,
         router,
         shutdown,
         Box::new(on_server_started),
@@ -575,12 +577,12 @@ impl Operations {
             .parse::<std::net::IpAddr>()
             .map_err(|error| StartupError::Address(error.to_string()))?;
         let address = std::net::SocketAddr::new(ip, port);
-        let listener = tokio::net::TcpListener::bind(address)
-            .await
+        let listener = web::listen_with_backlog(address, config.server.listen_backlog)
             .map_err(|source| web::WebError::Bind { address, source })?;
         startup!(%address, "operational endpoints have a port of their own");
         let (shutdown, signal) = web::shutdown_channel();
         let policy = ShutdownPolicy::new(Duration::from_secs(1), true);
+        let router = router.with_overflow(overflow_options(config));
         let task = tokio::spawn(async move {
             let served =
                 web::serve_finalized_listener_with_shutdown(listener, router, signal, policy);
@@ -771,6 +773,18 @@ pub fn router_options(config: &ScafraConfig) -> web::RouterOptions {
         }),
         ..Default::default()
     }
+}
+
+/// What the server does with connections over `server.max_connections`.
+#[doc(hidden)]
+pub fn overflow_options(config: &ScafraConfig) -> web::OverflowOptions {
+    let server = &config.server;
+    let mut overflow = web::OverflowOptions::default();
+    overflow.reject = server.reject_overflow;
+    overflow.max_connections = server.max_overflow_connections;
+    overflow.retry_after = Duration::from_secs(server.overflow_retry_after_seconds);
+    overflow.timeout = Duration::from_secs(server.overflow_timeout_seconds);
+    overflow
 }
 
 /// The configuration has been validated, so nothing is left out here.

@@ -37,7 +37,7 @@ The people of the project wrote this. Nobody outside it has reviewed it yet.
 
 | Attack | What stops it | Left to the application |
 | --- | --- | --- |
-| Slow or endless requests | limits for headers (10 s, 32 kB, 100 fields), bodies (1 MB), time (30 s), silence (60 s) and connections (1024) | raise them on the one route that needs it, with `#[limits]` |
+| Slow or endless requests | limits for headers (10 s, 32 kB, 100 fields), bodies (1 MB), time (30 s), silence (60 s) and connections (10000; over it `503`, at most 128 at once for 1 s each) | raise them on the one route that needs it, with `#[limits]` |
 | Many requests from one address | `server.rate_limit` and `#[limits(rate)]` | neither is on by itself. Put a rate on every login |
 | Requests that two servers read in two ways (smuggling) | HTTP/1 and HTTP/2 use `hyper`. HTTP/3 refuses headers about the connection and a wrong length | HTTP/3 is an experiment, with a library before 1.0 |
 | A request in the first packet of QUIC that is sent again | it is never accepted there | |

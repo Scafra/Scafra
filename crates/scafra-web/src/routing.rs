@@ -155,6 +155,7 @@ impl Fallback {
 pub struct FinalizedRouter {
     pub(crate) router: Router,
     pub(crate) connection: crate::ConnectionOptions,
+    pub(crate) overflow: crate::OverflowOptions,
 }
 
 impl FinalizedRouter {
@@ -171,6 +172,7 @@ impl FinalizedRouter {
         Self {
             router: change(self.router),
             connection: self.connection,
+            overflow: self.overflow,
         }
     }
 
@@ -181,11 +183,18 @@ impl FinalizedRouter {
         self
     }
 
+    /// What the server does with connections over `max_connections`.
+    pub fn with_overflow(mut self, overflow: crate::OverflowOptions) -> Self {
+        self.overflow = overflow;
+        self
+    }
+
     /// Nests the finalized router without reinstalling middleware or policy lookup.
     pub fn nest(self, prefix: &str) -> Self {
         Self {
             router: Router::new().nest(prefix, self.router),
             connection: self.connection,
+            overflow: self.overflow,
         }
     }
 }
@@ -263,6 +272,7 @@ pub fn finish_managed_router(
             &options.versioning,
         ),
         connection: options.connection.clone(),
+        overflow: crate::OverflowOptions::default(),
     })
 }
 
@@ -527,6 +537,7 @@ pub fn separate_operational_router(
     Ok(Some(FinalizedRouter {
         router: router.layer(tower_http::catch_panic::CatchPanicLayer::custom(panicked)),
         connection: options.connection.clone(),
+        overflow: crate::OverflowOptions::default(),
     }))
 }
 

@@ -74,7 +74,12 @@ server. Shutdown settings are independent of HTTP.
 | `server.max_request_body_bytes` | `usize` | `1048576` | Bytes; 1–1073741824 | Global extractor and streaming ceiling. Increasing it increases permissible per-request work; no unlimited setting. | `2048`; `0` |
 | `server.header_read_timeout_seconds` | `u64` | `10` | Seconds; 1–3600 | Managed HTTP/1 header-completion deadline, including slow header transmission. | `3`; `0` |
 | `server.idle_timeout_seconds` | `u64` | `60` | Seconds; 1–86400 | Managed transport inactivity timer reset by successful read/write progress. It also bounds silent clients before routing; ongoing traffic can keep a connection alive. | `20`; `0` |
-| `server.max_connections` | `usize` | `1024` | Concurrent managed connections per listener; 1–1000000 | Connection admission, retaining the permit through a protocol upgrade until its IO is released. At capacity acceptance pauses; the OS backlog remains OS-owned. This is not a per-IP or request-concurrency limit. | `32`; `0` |
+| `server.listen_backlog` | `u32` | `4096` | Connections; 1–65535 | The backlog of the listening socket: connections that the kernel has completed but the server has not accepted yet. When it is full, Linux drops further SYNs and clients retry after 1 s, 3 s and so on. Linux caps it at `net.core.somaxconn` (4096 by default since Linux 5.4); a larger value is logged at startup with the effective one. Also used for the actuator port and the dashboard. 2.0.1 used 128, which delayed the first answer for 2,000 clients connecting at once by about 2 s at p99 in a measurement; with 1024 it took about 50 ms, and for 10,000 clients 4096 gave 0.47 s instead of 1.2 s. Not used for a port that `scafra dev` keeps open. | `1024`; `0` |
+| `server.max_connections` | `usize` | `10000` | Concurrent managed connections per listener; 1–1000000 | Connection admission, retaining the permit through a protocol upgrade until its IO is released. An idle keep-alive connection took about 14 KB and a busy one about 20–23 KB in a measurement on Linux. With `reject_overflow`, on Linux, a listener admits fewer when the soft limit of open files (`ulimit -n`) leaves no room: it keeps 64 files and, without TLS, `max_overflow_connections` free, and warns at startup. This is best effort and per listener: the actuator port, the dashboard and files that handlers open share the same limit. What happens over the limit is set by `server.reject_overflow`. This is not a per-IP or request-concurrency limit. 2.0.1 had `1024`; a project made by `scafra new` before 2.0.2 sets `1024` in `application.yaml`. | `32`; `0` |
+| `server.reject_overflow` | `bool` | `true` | Boolean | A connection over `max_connections` is accepted and answered `503 Service Unavailable` with `Retry-After`, `Connection: close` and no body, then closed. The request is never parsed: the server waits for its first bytes, answers HTTP/2 without TLS (prior knowledge) with SETTINGS and GOAWAY `REFUSED_STREAM` instead, and reads and throws away at most 64 KiB so that the answer is not lost to a reset. With TLS no handshake is made: the connection is closed at once, so the client fails at once instead of waiting. HTTP/3 refuses such a connection either way. `false` leaves the connection waiting in the backlog of the system until a connection is closed, and admits `max_connections` without looking at the limit of open files, as in 2.0.1; the client may wait until its own timeout. The keys apply to the application listener, the actuator port and the dashboard; the serving functions of `scafra-web` without a configuration use the defaults. A warning is logged at most once a minute while the limit is reached. | `false`; nonboolean string |
+| `server.max_overflow_connections` | `usize` | `128` | Connections answered at once over `max_connections`; 1–100000 | Bounds what answering overflow can cost: a connection over this budget too is closed at once without an answer. Each one holds a file descriptor for at most `overflow_timeout_seconds`. | `16`; `0` |
+| `server.overflow_retry_after_seconds` | `u64` | `1` | Seconds; 0–86400 | The `Retry-After` of the `503` for a connection over the limit. | `5`; `86401` |
+| `server.overflow_timeout_seconds` | `u64` | `1` | Seconds; 1–60 | How long one connection over the limit may take in all to send the start of its request, receive the answer and close. A client that sends nothing is closed after it. | `2`; `0` |
 | `server.max_header_bytes` | `usize` | `32768` | Bytes; 8192–1048576 | Hyper HTTP/1 parser buffer ceiling and HTTP/2 decoded header-list ceiling. These protocol-specific limits are not identical accounting rules. | `16384`; `8191` |
 | `server.http1_keep_alive` | `bool` | `true` | Boolean | Hyper HTTP/1 persistent connections. False trades additional connection setup for shorter connection reuse. | `false`; nonboolean string |
 | `server.http1_max_headers` | `usize` | `100` | Header fields; 1–1000 | Hyper HTTP/1 parser field-count ceiling, separate from byte accounting. | `50`; `0` |
@@ -495,7 +500,12 @@ server:
   max_request_body_bytes: 2048
   header_read_timeout_seconds: 3
   idle_timeout_seconds: 20
+  listen_backlog: 1024
   max_connections: 32
+  reject_overflow: true
+  max_overflow_connections: 16
+  overflow_retry_after_seconds: 5
+  overflow_timeout_seconds: 2
   max_header_bytes: 16384
   http1_keep_alive: false
   http1_max_headers: 50
@@ -512,7 +522,12 @@ server.timeout=45
 server.max_request_body_bytes=2048
 server.header_read_timeout_seconds=3
 server.idle_timeout_seconds=20
+server.listen_backlog=1024
 server.max_connections=32
+server.reject_overflow=true
+server.max_overflow_connections=16
+server.overflow_retry_after_seconds=5
+server.overflow_timeout_seconds=2
 server.max_header_bytes=16384
 server.http1_keep_alive=false
 server.http1_max_headers=50

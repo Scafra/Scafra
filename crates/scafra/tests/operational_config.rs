@@ -12,6 +12,10 @@ fn validated_operational_values_are_forwarded_without_resetting_to_defaults() {
         .override_value("server.header_read_timeout_seconds", "3")
         .override_value("server.idle_timeout_seconds", "5")
         .override_value("server.max_connections", "17")
+        .override_value("server.reject_overflow", "false")
+        .override_value("server.max_overflow_connections", "6")
+        .override_value("server.overflow_retry_after_seconds", "4")
+        .override_value("server.overflow_timeout_seconds", "2")
         .override_value("server.max_header_bytes", "16384")
         .override_value("server.http1_keep_alive", "false")
         .override_value("server.http1_max_headers", "50")
@@ -29,6 +33,15 @@ fn validated_operational_values_are_forwarded_without_resetting_to_defaults() {
     );
     assert_eq!(options.connection.idle_timeout, Duration::from_secs(5));
     assert_eq!(options.connection.max_connections, 17);
+    let overflow = scafra::overflow_options(&config);
+    assert!(!overflow.reject);
+    assert_eq!(overflow.max_connections, 6);
+    assert_eq!(overflow.retry_after, Duration::from_secs(4));
+    assert_eq!(overflow.timeout, Duration::from_secs(2));
+    assert_eq!(
+        scafra::overflow_options(&ScafraConfig::default()),
+        scafra::web::OverflowOptions::default()
+    );
     assert_eq!(options.connection.max_header_bytes, 16384);
     assert!(!options.connection.http1_keep_alive);
     assert_eq!(options.connection.http1_max_headers, 50);

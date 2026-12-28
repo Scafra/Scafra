@@ -63,7 +63,12 @@ fn defaults_have_finite_valid_resource_budgets() {
     assert_eq!(server.max_request_body_bytes, 1048576);
     assert_eq!(server.header_read_timeout_seconds, 10);
     assert_eq!(server.idle_timeout_seconds, 60);
-    assert_eq!(server.max_connections, 1024);
+    assert_eq!(server.listen_backlog, 4096);
+    assert_eq!(server.max_connections, 10_000);
+    assert!(server.reject_overflow);
+    assert_eq!(server.max_overflow_connections, 128);
+    assert_eq!(server.overflow_retry_after_seconds, 1);
+    assert_eq!(server.overflow_timeout_seconds, 1);
     assert_eq!(server.max_header_bytes, 32768);
     assert!(server.http1_keep_alive);
     assert_eq!(server.http1_max_headers, 100);
@@ -75,8 +80,8 @@ fn defaults_have_finite_valid_resource_budgets() {
     assert!(config.shutdown.policy().force_after_grace());
 }
 
-const YAML: &str = "server:\n  timeout: 45\n  max_request_body_bytes: 2048\n  header_read_timeout_seconds: 3\n  idle_timeout_seconds: 20\n  max_connections: 32\n  max_header_bytes: 16384\n  http1_keep_alive: false\n  http1_max_headers: 50\n  http2_max_concurrent_streams: 80\nshutdown:\n  grace_period_seconds: 5\n  force_after_grace: false\n";
-const PROPERTIES: &str = "server.timeout=45\nserver.max_request_body_bytes=2048\nserver.header_read_timeout_seconds=3\nserver.idle_timeout_seconds=20\nserver.max_connections=32\nserver.max_header_bytes=16384\nserver.http1_keep_alive=false\nserver.http1_max_headers=50\nserver.http2_max_concurrent_streams=80\nshutdown.grace_period_seconds=5\nshutdown.force_after_grace=false\n";
+const YAML: &str = "server:\n  timeout: 45\n  max_request_body_bytes: 2048\n  header_read_timeout_seconds: 3\n  idle_timeout_seconds: 20\n  listen_backlog: 256\n  max_connections: 32\n  reject_overflow: false\n  max_overflow_connections: 4\n  overflow_retry_after_seconds: 0\n  overflow_timeout_seconds: 5\n  max_header_bytes: 16384\n  http1_keep_alive: false\n  http1_max_headers: 50\n  http2_max_concurrent_streams: 80\nshutdown:\n  grace_period_seconds: 5\n  force_after_grace: false\n";
+const PROPERTIES: &str = "server.timeout=45\nserver.max_request_body_bytes=2048\nserver.header_read_timeout_seconds=3\nserver.idle_timeout_seconds=20\nserver.listen_backlog=256\nserver.max_connections=32\nserver.reject_overflow=false\nserver.max_overflow_connections=4\nserver.overflow_retry_after_seconds=0\nserver.overflow_timeout_seconds=5\nserver.max_header_bytes=16384\nserver.http1_keep_alive=false\nserver.http1_max_headers=50\nserver.http2_max_concurrent_streams=80\nshutdown.grace_period_seconds=5\nshutdown.force_after_grace=false\n";
 
 #[test]
 fn every_supported_file_format_overrides_operational_settings() {
@@ -88,7 +93,12 @@ fn every_supported_file_format_overrides_operational_settings() {
         assert_eq!(config.server.max_request_body_bytes, 2048);
         assert_eq!(config.server.header_read_timeout_seconds, 3);
         assert_eq!(config.server.idle_timeout_seconds, 20);
+        assert_eq!(config.server.listen_backlog, 256);
         assert_eq!(config.server.max_connections, 32);
+        assert!(!config.server.reject_overflow);
+        assert_eq!(config.server.max_overflow_connections, 4);
+        assert_eq!(config.server.overflow_retry_after_seconds, 0);
+        assert_eq!(config.server.overflow_timeout_seconds, 5);
         assert_eq!(config.server.max_header_bytes, 16384);
         assert!(!config.server.http1_keep_alive);
         assert_eq!(config.server.http1_max_headers, 50);
@@ -175,7 +185,24 @@ fn each_new_field_supports_schema_aware_environment_and_programmatic_overrides()
             "SERVER__IDLE_TIMEOUT_SECONDS",
             "5",
         ),
+        ("server.listen_backlog", "SERVER__LISTEN_BACKLOG", "64"),
         ("server.max_connections", "SERVER__MAX_CONNECTIONS", "5"),
+        ("server.reject_overflow", "SERVER__REJECT_OVERFLOW", "false"),
+        (
+            "server.max_overflow_connections",
+            "SERVER__MAX_OVERFLOW_CONNECTIONS",
+            "3",
+        ),
+        (
+            "server.overflow_retry_after_seconds",
+            "SERVER__OVERFLOW_RETRY_AFTER_SECONDS",
+            "9",
+        ),
+        (
+            "server.overflow_timeout_seconds",
+            "SERVER__OVERFLOW_TIMEOUT_SECONDS",
+            "2",
+        ),
         (
             "server.max_header_bytes",
             "SERVER__MAX_HEADER_BYTES",
@@ -350,6 +377,15 @@ fn invalid_and_unknown_operational_settings_fail_early_and_redacted() {
         ("server.idle_timeout_seconds", "86401"),
         ("server.max_connections", "0"),
         ("server.max_connections", "1000001"),
+        ("server.listen_backlog", "0"),
+        ("server.listen_backlog", "65536"),
+        ("server.reject_overflow", "do-not-echo-secret"),
+        ("server.max_overflow_connections", "0"),
+        ("server.max_overflow_connections", "100001"),
+        ("server.overflow_retry_after_seconds", "86401"),
+        ("server.overflow_retry_after_seconds", "-1"),
+        ("server.overflow_timeout_seconds", "0"),
+        ("server.overflow_timeout_seconds", "61"),
         ("server.max_header_bytes", "8191"),
         ("server.max_header_bytes", "1048577"),
         ("shutdown.grace_period_seconds", "0"),
