@@ -246,7 +246,8 @@ def check_combined(project, kind, folder, parts, sign, scafra, cargo, env, packa
     manifests = [project / "Cargo.toml", application / "Cargo.toml"]
     if packaged and (local := sorted({name for manifest in manifests for name in path_dependencies(manifest)})):
         # The library of an extension is a path dependency of its example.
-        local = [name for name in local if name != project.name]
+        library = tomllib.loads((project / "Cargo.toml").read_text()).get("package", {}).get("name")
+        local = [name for name in local if name != library]
         if local:
             return ("dependencies", application / "Cargo.toml",
                     f"path dependencies, not packages: {', '.join(local)}")
