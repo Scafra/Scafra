@@ -108,6 +108,12 @@ the same path. Change one of them, or give them `#[version(1)]` and
 Routes with different methods, such as `GET /orders/{id}` and
 `DELETE /orders/{order}`, must use one name for the same part of the address.
 
+When one of them is `scafra-actuator`, it has the path for an endpoint in
+`actuator.endpoints`, such as `/health`. Remove your own route, leave the
+endpoint out of `actuator.endpoints`, or serve them on `actuator.port`.
+`scafra new --kind service` wrote `src/main/controllers/health_controller.rs`;
+`scafra add actuator` removes it when it is unchanged.
+
 ## SCF0130 The inside of another module is used
 
 A module with `scafra::boundary!()` shares what it declares or re-exports
@@ -207,8 +213,9 @@ async fn price(&self, item: ItemId) -> Result<Price, PriceError>
 
 `last_known` takes the same arguments, and then the error. The error of a
 function with a circuit breaker or a limit is made from
-`scafra::resilience::Rejected`: write `#[error(transparent)]` and `#[from]` on a
-variant of it. Arguments are cloned, because the function can run several times.
+`scafra::resilience::Rejected`: write `#[error("{0}")]` and `#[from]` on a
+variant of it, so that it stays among the sources and `#[on_message]` sees an
+open circuit. Arguments are cloned, because the function can run several times.
 
 ## SCF0210 A route is not written correctly
 
@@ -219,18 +226,34 @@ async fn show(orders: Arc<dyn Orders>, Path(id): Path<i64>) -> Result<Json<Order
 
 The path starts with `/`, a parameter is written as `{id}`, and the function is
 async. `Arc<T>`, `Settings<T>` and the other parts of Scafra are injected; all
-other arguments are read from the request.
+other arguments are read from the request. `Path<(A, B)>` takes one value for
+each parameter of the path, `{*rest}` too.
+
+The return type must be an answer: `String`, `Json<T>` with `T: Serialize`,
+`Result<T, E>` of answers, or another type with `IntoResponse`. Otherwise the
+compiler names the missing trait at the return type, for example ``the trait
+bound `Order: Serialize` is not satisfied``, and then says that the function is
+not a `Handler<_, _>`; the first message is the cause.
 
 ## SCF0211 A controller is not written correctly
 
 `#[controller("/orders")]` belongs on a struct, and `#[routes]` on its `impl`
-block. Handlers are async and take `&self` first.
+block. Handlers are async and take `&self` first. `Path<(A, B)>` takes one
+value for each parameter of the controller path and of the route path; the
+build stops when it has fewer. A router that nests the controller under a path
+with parameters adds them, so more values are left to the request.
 
 ## SCF0212 The access to a route is not written correctly
 
 `#[public]` and `#[authenticated]` take no arguments. `#[roles("admin",
 "clerk")]` lets in callers with one of the roles, and `#[scopes("orders:read")]`
 callers with all scopes. A route cannot be public and ask for a role.
+
+`#[authenticated]`, `#[roles]` and `#[scopes]` need the `security` Cargo
+feature; `scafra add security` selects it. Without it the build stops at such
+an attribute of a route with ``no `security` in the root`` and a note that the
+item is gated behind the `security` feature. On a controller, the application
+refuses to start when one of its routes is not `#[public]`.
 
 ## SCF0213 An option of a route is not written correctly
 
@@ -303,6 +326,13 @@ Closed,
 `#[id]`. `#[id(assigned)]` is for ids that the application makes. `#[version]`,
 `#[created_at]`, `#[updated_at]`, `#[search]` and `#[belongs_to(Customer)]` are
 optional.
+
+`#[id]` means that the database chooses the key. The migrations must give the
+column a way to do so: a key of integers, an identity, a default such as
+`gen_random_uuid()`, or a trigger. Otherwise SQLite saves the row without a key,
+and the table can no longer be read. For a `Uuid` that the application makes,
+write `#[id(assigned)]`, enable the `uuid` feature of `scafra` and set the key
+with `Uuid::new_v4()` (the `v4` feature of the `uuid` crate).
 
 ## SCF0302 A repository is not written correctly
 

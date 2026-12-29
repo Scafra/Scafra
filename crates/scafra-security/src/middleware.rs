@@ -434,6 +434,7 @@ async fn identify(
             is_jwt: false,
             name: Some(user.name.clone()),
             tenant: user.tenant.clone(),
+            ends: None,
         })));
     }
     let mut values = parts
@@ -493,6 +494,7 @@ fn service(state: &SecurityState, parts: &Parts) -> Option<Arc<Principal>> {
             scopes: access.scopes.iter().cloned().collect(),
             tenant: access.tenant.clone(),
             is_jwt: false,
+            ends: None,
         }))
     })
 }

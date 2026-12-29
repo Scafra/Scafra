@@ -140,8 +140,15 @@ pub(crate) async fn reload_and_log(context: GraphContext) -> Result<Reloaded, Ve
     result
 }
 
-pub(crate) fn describe(result: Result<Reloaded, Vec<String>>) -> Result<Value, String> {
-    let reloaded = result.map_err(|problems| problems.join("\n"))?;
+/// The answer to an operator who asked for the files to be read again. The
+/// log names the files in full, but a client of the server sees them only
+/// relative to the configuration directory, such as `application.yaml:3`.
+pub(crate) fn describe(
+    result: Result<Reloaded, Vec<String>>,
+    root: &std::path::Path,
+) -> Result<Value, String> {
+    let directory = format!("`{}{}", root.display(), std::path::MAIN_SEPARATOR);
+    let reloaded = result.map_err(|problems| problems.join("\n").replace(&directory, "`"))?;
     Ok(json!({"changed": reloaded.changed, "needRestart": reloaded.need_restart}))
 }
 
@@ -324,5 +331,30 @@ mod tests {
         place.write("reload_test: { most: 7 }");
         assert_eq!(reload(&context).unwrap().changed, ["reload_test"]);
         assert_eq!(live.now().most, 7);
+    }
+
+    #[test]
+    fn an_operator_reads_the_line_but_not_the_folder_of_the_file() {
+        let place = Place::new();
+        place.write("reload_test: { most: 5 }");
+        let (context, _live) = start(&place);
+        place.write("# Limits.\nreload_test: { most: 0 }\nserwer: { port: 1 }\n");
+        let problems = reload(&context).unwrap_err();
+        // The log has the whole path.
+        let folder = place.0.display().to_string();
+        assert!(
+            problems.iter().any(|line| line.contains(&folder)),
+            "{problems:?}"
+        );
+        let answer = describe(Err(problems), &context.loader().configuration_root()).unwrap_err();
+        assert!(
+            answer.contains("`reload_test.most` from `application.yaml:2`: must"),
+            "{answer}"
+        );
+        assert!(
+            answer.contains("`serwer.port` from `application.yaml:3` is unknown"),
+            "{answer}"
+        );
+        assert!(!answer.contains(&folder), "{answer}");
     }
 }

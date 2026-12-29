@@ -1,7 +1,7 @@
 //! Parts shared by controller routes and route functions.
 
 use proc_macro2::{Ident, Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::{
     ext::IdentExt,
     parse::{Parse, ParseStream},
@@ -461,6 +461,32 @@ pub(crate) fn replaceable(call: &TokenStream, values: &[Ident]) -> TokenStream {
     }
 }
 
+/// `answer`, the awaited call of a route, passed through a function that
+/// requires `IntoResponse` at the return type. Without it a return type that
+/// cannot be an answer, such as `Json<T>` without `T: Serialize`, only makes
+/// the whole function not an Axum `Handler`, and the compiler does not say
+/// why. With it, the compiler names the missing trait at the return type.
+/// Types that work already implement `IntoResponse`, so they are unchanged.
+pub(crate) fn require_answer(answer: &TokenStream, output: &ReturnType) -> TokenStream {
+    // `()` is an answer.
+    let ReturnType::Type(_, ty) = output else {
+        return answer.clone();
+    };
+    // The error is reported at the value that is passed, so the value is
+    // named with the span of the return type.
+    let value = quote_spanned!(ty.span()=> scafra_route_answer);
+    quote! {{
+        #[inline(always)]
+        fn __scafra_route_answer<T: ::scafra::web::axum::response::IntoResponse>(
+            answer: T,
+        ) -> T {
+            answer
+        }
+        let #value = #answer;
+        __scafra_route_answer(#value)
+    }}
+}
+
 /// The arguments of a handler after the receiver.
 pub(crate) fn typed_arguments(signature: &Signature) -> Result<Vec<(&Pat, &Type)>> {
     signature
@@ -530,16 +556,22 @@ pub(crate) fn describe(
     }
 }
 
-/// Would be a compile error naming `written` unless the application has the
-/// `security` feature of `scafra`, through `scafra::__scafra_require_security!`.
+/// A compile error at `span` unless the application has the `security`
+/// feature of `scafra`; the router would refuse to start without it.
 ///
-/// Not emitted yet: the crates of 2.0.0 ask for `scafra-macros` with `^2.0.0`,
-/// so an application that keeps `scafra = "=2.0.0"` gets these macros with a
-/// `scafra` that has no such macro, and every protected route would stop
-/// building. Without the feature the application still refuses to start.
-pub(crate) fn require_security(span: Span, written: &str) -> TokenStream {
-    let _ = (span, LitStr::new(written, span));
-    TokenStream::new()
+/// `scafra::__scafra_require_security!` would say it in words, but it is new
+/// in 2.0.1, and the crates of 2.0.0 ask for `scafra-macros` with `^2.0.0`:
+/// an application that keeps `scafra = "=2.0.0"` gets these macros with a
+/// `scafra` that has no such macro. The module `scafra::security` exists
+/// exactly when the feature is selected, since 2.0.0, so its import is the
+/// check. The compiler says that the module is behind the `security` feature.
+pub(crate) fn require_security(span: Span) -> TokenStream {
+    quote_spanned! {span=>
+        const _: () = {
+            #[allow(unused_imports)]
+            use ::scafra::security as _;
+        };
+    }
 }
 
 /// Extractors that read the request body. Axum lets only the last argument
@@ -609,7 +641,8 @@ fn is_path_extractor(ty: &Type) -> bool {
     })
 }
 
-/// A route function takes `Path` but its path has no `{name}`. The whole
+/// A route function takes `Path` but its path has no `{name}`, or a tuple
+/// with another number of values than the path has parameters. The whole
 /// path is known here, since a route function has no controller prefix, so
 /// the request would always fail.
 pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> Result<()> {
@@ -617,7 +650,7 @@ pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> R
         return Ok(());
     };
     let Some(path) = paths.iter().find(|path| !path.value().contains('{')) else {
-        return Ok(());
+        return check_tuple_length(paths, extractor);
     };
     let written = path.value();
     let example = format!("{}/{{id}}", written.trim_end_matches('/'));
@@ -627,6 +660,128 @@ pub(crate) fn check_path_parameters(paths: &[LitStr], extractors: &[&Type]) -> R
             "`Path` reads a parameter of the route path, but `{written}` has none; write it in braces, for example `\"{example}\"`"
         ),
     ))
+}
+
+/// Axum gives a tuple only as many parameters as the path has, and answers
+/// 500 otherwise.
+fn check_tuple_length(paths: &[LitStr], extractor: &Type) -> Result<()> {
+    let Some(length) = path_tuple_length(extractor) else {
+        return Ok(());
+    };
+    for path in paths {
+        let written = path.value();
+        let count = parameter_count(&written);
+        if count != length {
+            return Err(Error::new_spanned(
+                extractor,
+                format!(
+                    "`Path` reads {}, but `{written}` has {}; take one value for each `{{name}}` of the path",
+                    counted(length, "value"),
+                    counted(count, "parameter"),
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The same for a route of a controller, whose path follows the prefix of the
+/// controller. The prefix may have parameters too, and a router that nests
+/// the controller may add more, so only a tuple with fewer values than the
+/// prefix and the route path have together is certainly wrong. The prefix is
+/// known only to the compiler, so that part is a constant that fails.
+pub(crate) fn check_controller_path_parameters(
+    prefix: &TokenStream,
+    path: &LitStr,
+    extractors: &[&Type],
+) -> Result<TokenStream> {
+    let Some((extractor, length)) = extractors
+        .iter()
+        .find(|ty| is_path_extractor(ty))
+        .and_then(|ty| Some((*ty, path_tuple_length(ty)?)))
+    else {
+        return Ok(TokenStream::new());
+    };
+    let written = path.value();
+    let count = parameter_count(&written);
+    if count > length {
+        return Err(Error::new_spanned(
+            extractor,
+            format!(
+                "`Path` reads {}, but `{written}` has {}; take one value for each `{{name}}` of the path and of the controller",
+                counted(length, "value"),
+                counted(count, "parameter"),
+            ),
+        ));
+    }
+    // The route path has `count` parameters; the prefix may have the rest.
+    let remaining = length - count;
+    let message = scafra_build::with_code(
+        "SCF0211",
+        format!(
+            "`Path` reads {}, but the path of the controller and `{written}` have more parameters; take one value for each `{{name}}` of both",
+            counted(length, "value"),
+        ),
+    );
+    Ok(quote_spanned! {extractor.span()=>
+        #[allow(clippy::all)]
+        const _: () = {
+            const PREFIX: &[u8] = #prefix.as_bytes();
+            let mut parameters = 0usize;
+            let mut index = 0usize;
+            while index < PREFIX.len() {
+                if PREFIX[index] == b'{' {
+                    if index + 1 < PREFIX.len() && PREFIX[index + 1] == b'{' {
+                        index += 1;
+                    } else {
+                        parameters += 1;
+                    }
+                }
+                index += 1;
+            }
+            if parameters > #remaining {
+                ::core::panic!("{}", #message);
+            }
+        };
+    })
+}
+
+/// The number of values of `Path<(A, B)>`. A struct or a single value does
+/// not say how many parameters it reads, so it is left to Axum.
+fn path_tuple_length(ty: &Type) -> Option<usize> {
+    let segment = last_segment(ty).filter(|_| is_path_extractor(ty))?;
+    let mut inner = first_type_argument(segment)?;
+    while let Type::Group(group) = inner {
+        inner = &group.elem;
+    }
+    match inner {
+        Type::Tuple(tuple) if !tuple.elems.is_empty() => Some(tuple.elems.len()),
+        _ => None,
+    }
+}
+
+/// `{name}` and `{*rest}` are parameters, as Axum reads them; `{{` is a brace.
+fn parameter_count(path: &str) -> usize {
+    let mut count = 0;
+    let mut characters = path.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '{' {
+            if characters.peek() == Some(&'{') {
+                characters.next();
+            } else {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn counted(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
 }
 
 /// `impl Trait` and `Self` cannot be written outside the function.
@@ -646,8 +801,8 @@ pub(crate) struct RoutePolicyArgs {
     explicit_mode: Option<RoutePolicyMode>,
     role_groups: Vec<Vec<LitStr>>,
     required_scopes: Vec<LitStr>,
-    /// The first attribute that needs a logged-in user, as it is written.
-    secured: Option<(Span, String)>,
+    /// The name of the first attribute that needs a logged-in user.
+    secured: Option<Span>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -697,14 +852,14 @@ fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
                 ));
             }
             policy.set_mode(RoutePolicyMode::Protected, attribute)?;
-            policy.secure(attribute, "authenticated");
+            policy.secure(attribute);
         } else if is(attribute, "roles") {
-            policy.secure(attribute, "roles");
+            policy.secure(attribute);
             policy
                 .role_groups
                 .push(attribute.parse_args::<RoleNames>()?.0);
         } else if is(attribute, "scopes") {
-            policy.secure(attribute, "scopes");
+            policy.secure(attribute);
             policy
                 .required_scopes
                 .extend(attribute.parse_args::<RoleNames>()?.0);
@@ -715,9 +870,8 @@ fn parse_route_policy(attributes: &[Attribute]) -> Result<RoutePolicyArgs> {
 }
 
 impl RoutePolicyArgs {
-    fn secure(&mut self, attribute: &Attribute, name: &str) {
-        self.secured
-            .get_or_insert_with(|| (attribute.span(), format!("#[{name}]")));
+    fn secure(&mut self, attribute: &Attribute) {
+        self.secured.get_or_insert_with(|| attribute.path().span());
     }
 
     /// Stops the build when the route needs a logged-in user and the
@@ -725,7 +879,7 @@ impl RoutePolicyArgs {
     /// start otherwise.
     pub(crate) fn require_security(&self) -> TokenStream {
         match &self.secured {
-            Some((span, written)) => require_security(*span, written),
+            Some(span) => require_security(*span),
             None => quote!(),
         }
     }
@@ -771,5 +925,29 @@ impl RoutePolicyArgs {
                 required_scopes: &[#(#scopes),*],
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parameters_are_counted_as_axum_reads_them() {
+        assert_eq!(parameter_count("/orders"), 0);
+        assert_eq!(parameter_count("/orders/{id}/lines/{line}"), 2);
+        assert_eq!(parameter_count("/files/{name}/{*rest}"), 2);
+        assert_eq!(parameter_count("/{{literal}}/{id}"), 1);
+    }
+
+    #[test]
+    fn only_a_tuple_in_path_says_how_many_values_it_reads() {
+        let length = |ty: &str| path_tuple_length(&syn::parse_str(ty).unwrap());
+        assert_eq!(length("Path<(u64, String)>"), Some(2));
+        assert_eq!(length("axum::extract::Path<(u64,)>"), Some(1));
+        assert_eq!(length("Path<u64>"), None);
+        assert_eq!(length("Path<OrderLine>"), None);
+        assert_eq!(length("Path<()>"), None);
+        assert_eq!(length("Query<(u64, u64)>"), None);
     }
 }

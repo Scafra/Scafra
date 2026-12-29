@@ -65,7 +65,7 @@ pub(crate) fn template_files(
     };
     let scafra_dependency =
         format!("{source}, default-features = false, features = [{selected}] }}");
-    let mut configuration = "server:\n  host: 127.0.0.1\n  port: 8080\n  timeout: 30\n  max_request_body_bytes: 1048576\n  header_read_timeout_seconds: 10\n  idle_timeout_seconds: 60\n  max_connections: 1024\n  max_header_bytes: 32768\n  http1_keep_alive: true\nshutdown:\n  grace_period_seconds: 30\n  force_after_grace: true\nlogging:\n  level: info\n  backtrace: off\n".to_owned();
+    let mut configuration = "server:\n  host: 127.0.0.1\n  port: 8080\n  timeout: 30\n  max_request_body_bytes: 1048576\n  header_read_timeout_seconds: 10\n  idle_timeout_seconds: 60\n  max_connections: 10000\n  max_header_bytes: 32768\n  http1_keep_alive: true\nshutdown:\n  grace_period_seconds: 30\n  force_after_grace: true\nlogging:\n  level: info\n  backtrace: off\n".to_owned();
     let remote_jwt = features
         .iter()
         .any(|feature| matches!(feature, Capability::Jwks | Capability::Standard));
@@ -579,10 +579,14 @@ impl GreetingController {
     ]);
 }
 
-fn add_service_files(files: &mut Vec<(&'static str, String)>) {
-    files.push((
-        "src/main/controllers/health_controller.rs",
-        r#"use scafra::prelude::*;
+/// The route `/health` of `scafra new --kind service`.
+pub(crate) const HEALTH_CONTROLLER_PATH: &str = "src/main/controllers/health_controller.rs";
+
+/// What `scafra new --kind service` writes, the same since 2.0.0.
+/// `scafra add actuator` removes it when it is unchanged: `scafra-actuator`
+/// has a `/health` of its own. Keep the text of older versions when this
+/// changes.
+pub(crate) const HEALTH_CONTROLLER: &str = r#"use scafra::prelude::*;
 
 #[controller("/")]
 pub struct HealthController;
@@ -594,9 +598,10 @@ impl HealthController {
         "ok"
     }
 }
-"#
-        .to_owned(),
-    ));
+"#;
+
+fn add_service_files(files: &mut Vec<(&'static str, String)>) {
+    files.push((HEALTH_CONTROLLER_PATH, HEALTH_CONTROLLER.to_owned()));
 }
 
 fn add_monolith_files(files: &mut Vec<(&'static str, String)>, has_openapi: bool) {

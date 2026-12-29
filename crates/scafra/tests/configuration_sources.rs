@@ -121,6 +121,43 @@ fn every_format_gives_the_same_configuration() {
 }
 
 #[test]
+fn later_extensions_and_profile_files_win() {
+    // Each file sets one key fewer than the one before it, so every key shows
+    // which file wins.
+    let directory = Directory::new(&[
+        (
+            "application.yaml",
+            "server:\n  port: 9001\n  timeout: 11\n  idle_timeout_seconds: 21\n  max_connections: 31\n  header_read_timeout_seconds: 41\n",
+        ),
+        (
+            "application.yml",
+            "server:\n  timeout: 12\n  idle_timeout_seconds: 22\n  max_connections: 32\n  header_read_timeout_seconds: 42\n",
+        ),
+        (
+            "application.toml",
+            "[server]\nidle_timeout_seconds = 23\nmax_connections = 33\nheader_read_timeout_seconds = 43\n",
+        ),
+        (
+            "application.properties",
+            "server.max_connections=34\nserver.header_read_timeout_seconds=44\n",
+        ),
+        ("application-dev.yaml", "server:\n  header_read_timeout_seconds: 45\n"),
+    ]);
+    let config: ScafraConfig = directory.loader().load().unwrap();
+    let server = &config.server;
+    assert_eq!(server.port, 9001);
+    assert_eq!(server.request_timeout_seconds, Some(12));
+    assert_eq!(server.idle_timeout_seconds, 23);
+    assert_eq!(server.max_connections, 34);
+    assert_eq!(server.header_read_timeout_seconds, 44);
+
+    // A file of the profile wins over every base file, whatever its extension.
+    let config: ScafraConfig = directory.loader().profile("dev").load().unwrap();
+    assert_eq!(config.server.header_read_timeout_seconds, 45);
+    assert_eq!(config.server.max_connections, 34);
+}
+
+#[test]
 fn a_mistake_in_toml_names_the_file_and_the_line() {
     let directory = Directory::new(&[("application.toml", "[server]\nport = \n")]);
     let error = directory.loader().load::<ScafraConfig>().unwrap_err();

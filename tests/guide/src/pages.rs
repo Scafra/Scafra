@@ -12,6 +12,9 @@ use serde::Deserialize;
 pub struct NewOrder {
     #[validate(email)]
     email: String,
+    #[serde(default)]
+    #[validate(length(max = 500))]
+    note: String,
 }
 
 #[derive(Template)]

@@ -30,7 +30,9 @@
 //!
 //! - A caller must have signed in when `security.enabled` is `true`. Take the
 //!   user from [`CurrentUser::current`](scafra::CurrentUser::current), and write
-//!   `#[authorize(...)]` on what the service calls.
+//!   `#[authorize(...)]` on what the service calls. A stream of an answer knows
+//!   the user too, and ends with `UNAUTHENTICATED` when the login runs out (see
+//!   `server.login_expiry`).
 //! - It is in the traces, the metrics and the log, with the path of the method.
 //! - [`OrStatus`] turns the errors of the application into a [`tonic::Status`]. Reasons
 //!   that a client must not know are in the log only.
@@ -59,6 +61,7 @@
 //! In a test, `StockClient::new(app.as_user("ada").service())` calls the
 //! application without a network.
 
+mod carried;
 pub mod clients;
 pub mod health;
 mod status;
@@ -87,6 +90,7 @@ where
     tonic::service::Routes::new(service)
         .into_axum_router()
         .reset_fallback()
+        .layer(scafra::web::axum::middleware::from_fn(carried::carry))
 }
 
 /// Used unless the application provides its own.

@@ -57,3 +57,30 @@ async fn report_all(queue: JobQueue, Json(customers): Json<Vec<i64>>) -> Result<
     Ok(queue.start_flow(flow).await?.to_string())
 }
 // [/flow]
+
+// [job-error]
+#[derive(Serialize, Deserialize)]
+pub struct CloseOrder {
+    pub order: i64,
+}
+
+/// `Problem` gives the answer of a route, and `thiserror::Error` the text of a
+/// job that failed.
+#[derive(Debug, thiserror::Error, Problem)]
+pub enum CloseError {
+    #[error("the order is closed already")]
+    #[problem(status = 409, code = "order_closed")]
+    Closed,
+    #[error(transparent)]
+    #[problem(from)]
+    Data(DataError),
+}
+
+#[job]
+async fn close_order(work: &CloseOrder, tally: Arc<Tally>) -> Result<(), CloseError> {
+    if tally.orders.load(Ordering::Relaxed) < work.order as u64 {
+        return Err(CloseError::Closed);
+    }
+    Ok(())
+}
+// [/job-error]

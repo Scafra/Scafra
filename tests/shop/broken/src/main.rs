@@ -50,5 +50,56 @@ async fn free() -> Json<u32> {
     Json(stock::shelf::FREE)
 }
 
+/// Only `Note` has a key that nothing fills.
+#[cfg(feature = "key")]
+mod keys {
+    use scafra::{data::sqlx::types::Uuid, prelude::*};
+
+    #[derive(Entity)]
+    #[entity(table = "notes")]
+    pub struct Note {
+        #[id]
+        pub id: Uuid,
+        pub body: String,
+    }
+
+    #[derive(Entity)]
+    #[entity(table = "notes")]
+    pub struct AssignedNote {
+        #[id(assigned)]
+        pub id: Uuid,
+        pub body: String,
+    }
+
+    #[derive(Entity)]
+    #[entity(table = "notes", unchecked)]
+    pub struct UncheckedNote {
+        #[id]
+        pub id: Uuid,
+        pub body: String,
+    }
+
+    #[derive(Entity)]
+    #[entity(table = "drafts")]
+    pub struct Draft {
+        #[id]
+        pub id: Uuid,
+    }
+
+    #[derive(Entity)]
+    #[entity(table = "stamped")]
+    pub struct Stamped {
+        #[id]
+        pub id: Option<Uuid>,
+    }
+
+    #[derive(Entity)]
+    #[entity(table = "counters")]
+    pub struct Counter {
+        #[id]
+        pub id: i64,
+    }
+}
+
 #[scafra::main]
 async fn main() {}

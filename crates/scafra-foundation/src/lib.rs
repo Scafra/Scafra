@@ -14,6 +14,9 @@ mod backtrace;
 #[cfg(feature = "clock")]
 pub mod caller;
 #[cfg(feature = "clock")]
+#[doc(hidden)]
+pub mod carried;
+#[cfg(feature = "clock")]
 pub mod clock;
 pub mod correlation;
 #[cfg(feature = "clock")]

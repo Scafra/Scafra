@@ -12,7 +12,7 @@ use clap::ValueEnum;
 use crate::{
     ci::{Ci, Database},
     project::Project,
-    templates::{HTMX, HTMX_LICENSE},
+    templates::{HEALTH_CONTROLLER, HEALTH_CONTROLLER_PATH, HTMX, HTMX_LICENSE},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -558,7 +558,7 @@ impl Part {
             Self::Test => Recipe {
                 example: Some((
                     "src/tests.rs",
-                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\").get(\"/no-such-page\").await.assert_status(404);\n}\n",
+                    "use scafra::test::TestApp;\n\n#[scafra::test]\nasync fn an_unknown_page_is_not_found(app: TestApp) {\n    // As a user who has signed in, so it is the same with `scafra add security`.\n    app.as_user(\"ada\")\n        .get(\"/no-such-page\")\n        .await\n        .assert_status(404);\n}\n",
                 )),
                 next: "Run it: scafra test",
                 ..Recipe::default()
@@ -568,6 +568,11 @@ impl Part {
                 ..Recipe::default()
             },
         }
+    }
+
+    /// Parts whose files the build reads: migrations and templates.
+    const fn needs_build_script(self) -> bool {
+        self.is_database() || matches!(self, Self::Views)
     }
 
     const fn is_database(self) -> bool {
@@ -633,6 +638,9 @@ pub(crate) fn catalog(markdown: bool) -> String {
 }
 
 pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
+    // Before the first part is written, as a later one may need the root of
+    // the workspace.
+    project.check_workspace()?;
     let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
     let parts = with_database(
         project.has_database(),
@@ -641,25 +649,12 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
         &mut io::stdin().lock(),
         &mut io::stdout(),
     )?;
+    check(project, &parts)?;
     let mut project = project.clone();
     for part in &parts {
         let recipe = part.recipe();
-        if let Some(feature) = recipe.feature {
-            if project.add_feature(feature)? {
-                println!("Cargo.toml: the feature `{feature}`");
-            } else {
-                println!("Cargo.toml: `{feature}` was there already");
-            }
-        }
-        if let Some(library) = recipe.library {
-            project.add_library(library);
-            if let Some(feature) = recipe.library_feature {
-                project.add_library_feature(library, feature)?;
-            }
-            println!("Cargo.toml: `{library}`");
-        }
-        if *part == Part::Test {
-            project.add_test_support()?;
+        for note in change_manifest(&mut project, *part)? {
+            println!("{note}");
         }
         let ci = match part {
             Part::GithubActions => Ci::Github,
@@ -675,103 +670,237 @@ pub(crate) fn add(project: &Project, parts: &[Part]) -> Result<()> {
             add_file(&project, path, &text)?;
         }
         if *part == Part::Views {
-            project.add_dependency("askama", "0.16", &[]);
             add_file(&project, "templates/base.html", BASE_PAGE)?;
             add_file(&project, "static/htmx.min.js", HTMX)?;
             add_file(&project, "static/htmx.LICENSE", HTMX_LICENSE)?;
             add_file(&project, "static/app.css", "")?;
-            add_build_script(&mut project)?;
-        }
-        if matches!(
-            part,
-            Part::Sessions | Part::Oidc | Part::Ldap | Part::Saml | Part::Admin | Part::Passkeys
-        ) {
-            // They keep the login in a session.
-            project.add_library("scafra-session");
-            if project.has_database() {
-                // A login is then the same for all instances, and survives a restart.
-                project.add_library_feature("scafra-session", "database")?;
-            }
-        }
-        if *part == Part::Flags && project.has_database() {
-            // Every instance then sees a change.
-            project.add_library_feature("scafra-flags", "database")?;
-        }
-        if *part == Part::Ai && project.has_database() {
-            project.add_library_feature("scafra-ai", "documents")?;
-        }
-        if matches!(
-            part,
-            Part::Messaging | Part::Kafka | Part::Nats | Part::Rabbitmq
-        ) {
-            project.add_library("scafra-messaging");
-            if project.has_database() {
-                // A message is then saved with what it is about.
-                project.add_library_feature("scafra-messaging", "outbox")?;
-            }
-        }
-        if *part == Part::Seaorm {
-            project.add_dependency("sea-orm", "2", &[]);
-            for database in ["postgres", "mysql", "sqlite"] {
-                if project.has_feature(database) {
-                    project.add_library_feature("scafra-data-seaorm", database)?;
-                }
-            }
-            if project.has_feature("starter-api") {
-                project.add_library_feature("scafra-data-seaorm", "postgres")?;
-            }
         }
         if *part == Part::Languages {
             add_file(&project, "locales/en.ftl", "greeting = Hello, { $name }!\n")?;
             add_file(&project, "locales/da.ftl", "greeting = Hej, { $name }!\n")?;
         }
-        if *part == Part::Graphql {
-            // Its macros write the name of the crate.
-            project.add_dependency("async-graphql", "7.2", &[]);
-        }
-        if *part == Part::Notifications {
-            // Mail, webhooks and live messages.
-            for library in ["scafra-mail", "scafra-client", "scafra-channels"] {
-                project.add_library(library);
-            }
-        }
-        // Libraries that can work together do so when both are there.
-        for (library, feature, other) in [
-            ("scafra-redis", "cache", "scafra-cache"),
-            ("scafra-redis", "channels", "scafra-channels"),
-            ("scafra-notifications", "live", "scafra-channels"),
-            ("scafra-ai", "tools", "scafra-mcp"),
-        ] {
-            if project.has_library(library) && project.has_library(other) {
-                project.add_library_feature(library, feature)?;
-            }
-        }
-        if part.is_database() {
-            add_build_script(&mut project)?;
+        if part.needs_build_script() {
+            add_build_script(&project)?;
         }
         project.save_manifest()?;
+        // Only once the actuator is in Cargo.toml, so that /health stays.
+        if *part == Part::Actuator {
+            remove_generated_health_route(&project)?;
+        }
         add_settings(&project.configuration(), recipe.settings)?;
         if !recipe.development.is_empty() {
             add_development_settings(&project, recipe.development)?;
         }
-        if let Some((path, text)) = recipe.example {
-            add_example(&project, path, text)?;
+        if let Some(example) = example(&project, *part) {
+            add_example(&project, &example)?;
         }
         println!("{}", recipe.next);
     }
     Ok(())
 }
 
+/// Everything that can be known before a file is written, so that a part
+/// stops there and not halfway with some files changed.
+fn check(project: &Project, parts: &[Part]) -> Result<()> {
+    // The changes of Cargo.toml, in memory only.
+    let mut manifest = project.clone();
+    for part in parts {
+        change_manifest(&mut manifest, *part)?;
+    }
+    for part in parts {
+        let Some(example) = example(project, *part) else {
+            continue;
+        };
+        if project.root().join(example.path).exists()
+            || project.root().join("src/main.rs").is_file()
+        {
+            continue;
+        }
+        let name = part.name();
+        if project.root().join("src/lib.rs").is_file() {
+            let place = if project.root().join("example/Cargo.toml").is_file() {
+                "in example/, the application beside the library"
+            } else {
+                "in an application that uses the library"
+            };
+            bail!(
+                "`scafra add {name}` writes an example for an application, and this is a library without src/main.rs: run it {place}; nothing was changed"
+            );
+        }
+        bail!("`scafra add {name}` needs src/main.rs for its example; nothing was changed");
+    }
+    Ok(())
+}
+
+/// The changes of `Cargo.toml` for a part, and what to tell about them. They
+/// are made in memory; `save_manifest` writes them.
+fn change_manifest(project: &mut Project, part: Part) -> Result<Vec<String>> {
+    let mut notes = Vec::new();
+    let recipe = part.recipe();
+    if let Some(feature) = recipe.feature {
+        if project.add_feature(feature)? {
+            notes.push(format!("Cargo.toml: the feature `{feature}`"));
+        } else {
+            notes.push(format!("Cargo.toml: `{feature}` was there already"));
+        }
+    }
+    if let Some(library) = recipe.library {
+        project.add_library(library)?;
+        if let Some(feature) = recipe.library_feature {
+            project.add_library_feature(library, feature)?;
+        }
+        notes.push(format!("Cargo.toml: `{library}`"));
+    }
+    if part == Part::Test {
+        project.add_test_support()?;
+    }
+    if part == Part::Views {
+        project.add_dependency("askama", "0.16", &[]);
+    }
+    if matches!(
+        part,
+        Part::Sessions | Part::Oidc | Part::Ldap | Part::Saml | Part::Admin | Part::Passkeys
+    ) {
+        // They keep the login in a session.
+        project.add_library("scafra-session")?;
+        if project.has_database() {
+            // A login is then the same for all instances, and survives a restart.
+            project.add_library_feature("scafra-session", "database")?;
+        }
+    }
+    if part == Part::Flags && project.has_database() {
+        // Every instance then sees a change.
+        project.add_library_feature("scafra-flags", "database")?;
+    }
+    if part == Part::Ai && project.has_database() {
+        project.add_library_feature("scafra-ai", "documents")?;
+    }
+    if matches!(
+        part,
+        Part::Messaging | Part::Kafka | Part::Nats | Part::Rabbitmq
+    ) {
+        project.add_library("scafra-messaging")?;
+        if project.has_database() {
+            // A message is then saved with what it is about.
+            project.add_library_feature("scafra-messaging", "outbox")?;
+        }
+    }
+    if part == Part::Seaorm {
+        project.add_dependency("sea-orm", "2", &[]);
+        for database in ["postgres", "mysql", "sqlite"] {
+            if project.has_feature(database) {
+                project.add_library_feature("scafra-data-seaorm", database)?;
+            }
+        }
+        if project.has_feature("starter-api") {
+            project.add_library_feature("scafra-data-seaorm", "postgres")?;
+        }
+    }
+    if part == Part::Graphql {
+        // Its macros write the name of the crate.
+        project.add_dependency("async-graphql", "7.2", &[]);
+    }
+    if part == Part::Notifications {
+        // Mail, webhooks and live messages.
+        for library in ["scafra-mail", "scafra-client", "scafra-channels"] {
+            project.add_library(library)?;
+        }
+    }
+    // Libraries that can work together do so when both are there.
+    for (library, feature, other) in [
+        ("scafra-redis", "cache", "scafra-cache"),
+        ("scafra-redis", "channels", "scafra-channels"),
+        ("scafra-notifications", "live", "scafra-channels"),
+        ("scafra-ai", "tools", "scafra-mcp"),
+    ] {
+        if project.has_library(library) && project.has_library(other) {
+            project.add_library_feature(library, feature)?;
+        }
+    }
+    // `scafra_build` for build.rs, which is written only when there is none.
+    if part.needs_build_script() && !project.root().join("build.rs").exists() {
+        project.add_build_support()?;
+    }
+    Ok(notes)
+}
+
 /// Migrations are part of the program, so a new one must start a new build.
-fn add_build_script(project: &mut Project) -> Result<()> {
+/// `change_manifest` has made `scafra_build` usable.
+fn add_build_script(project: &Project) -> Result<()> {
     let path = project.root().join("build.rs");
     if path.exists() {
         return Ok(());
     }
-    project.add_build_support();
     fs::write(&path, include_str!("../templates/crud/build.rs.txt"))
         .with_context(|| format!("could not write {}", path.display()))?;
     println!("build.rs: a new migration starts a new build");
+    Ok(())
+}
+
+/// A file with an example, and its module in `src/main.rs`.
+struct Example {
+    path: &'static str,
+    text: &'static str,
+    only_for_tests: bool,
+}
+
+/// The example of a part, where it goes in this project.
+fn example(project: &Project, part: Part) -> Option<Example> {
+    let (path, text) = part.recipe().example?;
+    let only_for_tests = part == Part::Test;
+    // src/tests.rs would be a second module `tests` when the crate has one in
+    // src/main.rs or in a folder.
+    let path = if only_for_tests && has_other_tests(project) {
+        "src/not_found_test.rs"
+    } else {
+        path
+    };
+    Some(Example {
+        path,
+        text,
+        only_for_tests,
+    })
+}
+
+/// A module `tests` that is not src/tests.rs: written in src/main.rs, or the
+/// folder src/tests.
+fn has_other_tests(project: &Project) -> bool {
+    if project.root().join("src/tests.rs").exists() {
+        return false;
+    }
+    if project.root().join("src/tests").is_dir() {
+        return true;
+    }
+    fs::read_to_string(project.root().join("src/main.rs")).is_ok_and(|text| {
+        text.lines().any(|line| {
+            let line = line.trim_start();
+            line.strip_prefix("pub ")
+                .unwrap_or(line)
+                .strip_prefix("mod tests")
+                .is_some_and(|rest| rest.trim_start().starts_with('{'))
+        })
+    })
+}
+
+/// `scafra-actuator` answers `GET /health`, and an application with two routes
+/// for it does not start. `scafra new --kind service` wrote one: it goes when
+/// it is as it was written, and otherwise the developer is told.
+fn remove_generated_health_route(project: &Project) -> Result<()> {
+    let path = project.root().join(HEALTH_CONTROLLER_PATH);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let text =
+        fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
+    // Git on Windows may have given it other line ends.
+    if text.replace("\r\n", "\n") == HEALTH_CONTROLLER {
+        fs::remove_file(&path).with_context(|| format!("could not remove {}", path.display()))?;
+        println!("{HEALTH_CONTROLLER_PATH}: removed, as `scafra-actuator` answers GET /health");
+    } else if text.contains("\"/health\"") {
+        println!(
+            "{HEALTH_CONTROLLER_PATH}: remove its route GET /health, which `scafra-actuator` answers now; the application does not start with both. Or leave `health` out of `actuator.endpoints`."
+        );
+    }
     Ok(())
 }
 
@@ -900,19 +1029,20 @@ fn add_file(project: &Project, path: &str, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn add_example(project: &Project, path: &str, text: &str) -> Result<()> {
-    let file = project.root().join(path);
+fn add_example(project: &Project, example: &Example) -> Result<()> {
+    let file = project.root().join(example.path);
     if file.exists() {
-        println!("{path}: was there already, and is not changed");
+        println!("{}: was there already, and is not changed", example.path);
         return Ok(());
     }
-    fs::write(&file, text).with_context(|| format!("could not write {}", file.display()))?;
+    fs::write(&file, example.text)
+        .with_context(|| format!("could not write {}", file.display()))?;
     let module = file
         .file_stem()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    project.add_module(module, module == "tests")?;
-    println!("{path}: an example");
+    project.add_module(module, example.only_for_tests)?;
+    println!("{}: an example", example.path);
     Ok(())
 }
 
@@ -989,6 +1119,38 @@ mod tests {
             choose(false, &[Part::Mail], false, "").0.unwrap(),
             [Part::Mail]
         );
+    }
+
+    /// The CI that `scafra add github-actions` writes runs `cargo fmt --check`.
+    #[test]
+    fn the_examples_are_formatted() {
+        use std::process::{Command, Stdio};
+        for part in Part::value_variants() {
+            let Some((path, text)) = part.recipe().example else {
+                continue;
+            };
+            // `--check` succeeds with stdin even when it shows a change.
+            let mut rustfmt = Command::new("rustfmt")
+                .args(["--edition", "2021"])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("rustfmt starts");
+            rustfmt
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(text.as_bytes())
+                .unwrap();
+            let output = rustfmt.wait_with_output().unwrap();
+            assert!(output.status.success(), "rustfmt failed for {path}");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                text,
+                "{path} of `scafra add {}` is not formatted",
+                part.name()
+            );
+        }
     }
 
     #[test]

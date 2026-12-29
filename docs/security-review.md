@@ -38,7 +38,9 @@ These are not mistakes, but an application has to be made with them in mind.
 
 - One client can open all connections that `server.max_connections` allows. A
   proxy in front, such as nginx or the balancer of a cloud, should limit how many
-  one address may have.
+  one address may have. Over the limit the others get `503` (or, with TLS, are
+  closed) until connections are closed again; answering them is bounded by
+  `server.max_overflow_connections` and `server.overflow_timeout_seconds`.
 - `Sessions` and API keys find a user by name. With several tenants, use names that
   are different in all of them, such as a number or a mail address.
 - An `Idempotency-Key` of somebody who is not signed in is shared by all who are not.

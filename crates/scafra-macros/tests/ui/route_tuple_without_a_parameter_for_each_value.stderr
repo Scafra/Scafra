@@ -1,0 +1,6 @@
+error: `Path` reads 2 values, but `/orders/{order}` has 1 parameter; take one value for each `{name}` of the path
+         help: `scafra explain SCF0210` tells more
+ --> tests/ui/route_tuple_without_a_parameter_for_each_value.rs:6:36
+  |
+6 | async fn line(Path((order, line)): Path<(u64, u64)>) -> String {
+  |                                    ^^^^^^^^^^^^^^^^

@@ -10,7 +10,8 @@ pub enum PriceError {
     Locked,
     #[error("there is no price")]
     Unknown,
-    #[error(transparent)]
+    // `"{0}"` keeps it among the sources.
+    #[error("{0}")]
     Rejected(#[from] Rejected),
 }
 

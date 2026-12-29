@@ -9,6 +9,7 @@ description = "gRPC services and clients with tonic, for Scafra applications"
 
 [dependencies]
 http.workspace = true
+http-body.workspace = true
 scafra = { workspace = true, features = ["web"] }
 serde.workspace = true
 thiserror.workspace = true
@@ -17,3 +18,7 @@ tonic = { version = "0.14.11", features = ["tls-ring", "tls-native-roots"] }
 tonic-health = "0.14.11"
 tower.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tokio.workspace = true

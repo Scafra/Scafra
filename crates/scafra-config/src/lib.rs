@@ -26,8 +26,8 @@ pub use models::OpenApiConfig;
 pub use models::OpenApiSpec;
 pub use models::{
     day_in_seconds, BootUiConfig, ClientCertificates, CorsConfig, DeprecatedVersion, ErrorFormat,
-    ScafraConfig, ServerConfig, ShutdownConfig, StartupConfig, TlsConfig, UnknownCommands,
-    ValidationError, VersionSource, VersioningConfig,
+    LoginExpiry, ScafraConfig, ServerConfig, ShutdownConfig, StartupConfig, TlsConfig,
+    UnknownCommands, ValidationError, VersionSource, VersioningConfig,
 };
 #[cfg(feature = "data")]
 pub use models::{DataConfig, DatabaseConfig, TenantMode, TenantSource, TenantsConfig};

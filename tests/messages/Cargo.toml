@@ -15,6 +15,7 @@ amqp = ["dep:scafra-messaging-amqp"]
 
 [dependencies]
 scafra = { path = "../../crates/scafra", features = ["postgres", "actuator", "jobs", "jwt"] }
+scafra-client = { path = "../../crates/scafra-client" }
 scafra-messaging = { path = "../../crates/scafra-messaging", features = ["asyncapi", "outbox", "web"] }
 scafra-messaging-kafka = { path = "../../crates/scafra-messaging-kafka", optional = true }
 scafra-messaging-nats = { path = "../../crates/scafra-messaging-nats", optional = true }

@@ -14,8 +14,8 @@ anything.
 2. Tag the commit and push the tag:
 
    ```bash
-   git tag v2.0.1
-   git push origin v2.0.1
+   git tag v2.0.2
+   git push origin v2.0.2
    ```
 
 3. Watch **Actions → Publish to crates.io**. When it is done, the GitHub release

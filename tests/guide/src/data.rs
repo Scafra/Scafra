@@ -20,8 +20,55 @@ pub trait Orders: Crud<Order, i64> {
 
     #[query("insert into history (order_id) values (:order)")]
     async fn record(&self, order: i64) -> Result<(), DataError>;
+
+    #[query("select customer, count(*) as orders from orders group by customer order by customer")]
+    async fn totals(&self) -> Result<Vec<CustomerTotal>, DataError>;
 }
 // [/entity]
+
+// [row]
+/// The answer of a query that is not a whole row of a table.
+#[derive(Debug, Serialize, Schema, Row)]
+pub struct CustomerTotal {
+    pub customer: String,
+    pub orders: i64,
+}
+// [/row]
+
+// [page]
+/// `GET /orders?page=0&size=20`. Without them it is the first 20, and never
+/// more than 100.
+#[get("/orders")]
+async fn list_orders(
+    orders: Arc<dyn Orders>,
+    Query(page): Query<Page>,
+) -> Result<Json<Slice<Order>>> {
+    Ok(Json(orders.list(page).await?))
+}
+// [/page]
+
+// [assigned]
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Schema, Entity)]
+#[entity(table = "tickets")]
+pub struct Ticket {
+    #[id(assigned)] // the application chooses it, not the database
+    pub id: Uuid,
+    pub title: String,
+}
+
+#[repository]
+pub trait Tickets: Crud<Ticket, Uuid> {}
+
+pub async fn open_ticket(tickets: &dyn Tickets, title: &str) -> Result<Ticket, DataError> {
+    let ticket = Ticket {
+        id: Uuid::new_v4(),
+        title: title.to_owned(),
+    };
+    tickets.insert(ticket).await
+}
+// [/assigned]
 
 #[service]
 pub struct Counter {

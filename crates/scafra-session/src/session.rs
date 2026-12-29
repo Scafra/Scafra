@@ -195,13 +195,29 @@ impl Handle {
             .copied()
     }
 
+    /// When the login of this request runs out. A new or renewed session is
+    /// seen now; the time of one that was loaded is not moved, so that a
+    /// socket ends no later than the session would without other requests.
+    fn ends(&self, state: &State) -> i64 {
+        let record = &state.record;
+        if state.exists && !state.renewed {
+            return self.expires(record);
+        }
+        let now = self.sessions.now();
+        let since = if state.exists { record.since } else { now };
+        self.expires_after(now, since)
+    }
+
     fn expires(&self, record: &Record) -> i64 {
+        self.expires_after(record.seen, record.since)
+    }
+
+    fn expires_after(&self, seen: i64, since: i64) -> i64 {
         let config = self.sessions.config();
         let after = |from: i64, seconds: u64| {
             from.saturating_add(i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX))
         };
-        after(record.seen, config.idle_timeout_seconds)
-            .min(after(record.since, config.lifetime_seconds))
+        after(seen, config.idle_timeout_seconds).min(after(since, config.lifetime_seconds))
     }
 
     /// Decides what to save. Nothing is written for a request that only looked,
@@ -272,13 +288,16 @@ impl Session {
         self.0.key.as_deref()
     }
 
-    /// Who has signed in here.
+    /// Who has signed in here. The login is good until the session runs out,
+    /// so a web socket that it opens is closed then.
     pub fn user(&self) -> Option<CurrentUser> {
         let state = self.0.state();
+        let ends = scafra::clock::from_millis(self.0.ends(&state));
         state.record.user.as_ref().map(|user| {
             let known = CurrentUser::new(&user.name)
                 .with_roles(user.roles.clone())
-                .with_scopes(user.scopes.clone());
+                .with_scopes(user.scopes.clone())
+                .with_expiry(ends);
             match &user.tenant {
                 Some(tenant) => known.with_tenant(tenant),
                 None => known,

@@ -74,7 +74,7 @@ pub use config::{
     SecurityConfig, SessionConfig,
 };
 #[doc(hidden)]
-pub use identity::{allow, caller};
+pub use identity::{allow, caller, carry_caller};
 pub use identity::{AccessDenied, Authenticate, AuthenticationError, Authenticators, CurrentUser};
 #[cfg(feature = "test")]
 pub use middleware::TestUser;

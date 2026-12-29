@@ -24,8 +24,24 @@ pub struct ServerConfig {
     pub header_read_timeout_seconds: u64,
     /// How long a connection may be silent.
     pub idle_timeout_seconds: u64,
+    /// How many connections the kernel keeps ready before the server accepts
+    /// them. Linux caps it at `net.core.somaxconn`.
+    pub listen_backlog: u32,
     /// How many clients can be connected.
     pub max_connections: usize,
+    /// Whether a connection over `max_connections` is answered with `503` and
+    /// closed; with TLS it is closed without a handshake. `false` leaves it
+    /// waiting in the backlog of the system until a connection is closed, as
+    /// in 2.0.1.
+    pub reject_overflow: bool,
+    /// How many connections over `max_connections` can be answered at once.
+    /// Those over this are closed without an answer.
+    pub max_overflow_connections: usize,
+    /// The `Retry-After` of the `503` for a connection over the limit.
+    pub overflow_retry_after_seconds: u64,
+    /// How long a connection over the limit can take to send its request,
+    /// read the `503` and close.
+    pub overflow_timeout_seconds: u64,
     /// How large the headers of a request may be together.
     pub max_header_bytes: usize,
     /// Whether a connection is used for several requests.
@@ -52,6 +68,9 @@ pub struct ServerConfig {
     pub versioning: VersioningConfig,
     /// HTTPS without a proxy. Needs the feature `tls`.
     pub tls: TlsConfig,
+    /// What a web socket, a stream of events or a gRPC stream does when the
+    /// login that opened it runs out. Either way it is no longer for the user.
+    pub login_expiry: LoginExpiry,
 }
 
 /// Where the certificate of the server is. Both files are PEM.
@@ -144,6 +163,21 @@ impl TlsConfig {
         (!(1..=86_400).contains(&self.reload_seconds))
             .then(|| invalid("server.tls.reload_seconds", "must be between 1 and 86400"))
     }
+}
+
+/// What open work does when its login runs out: the `exp` of a token, the end
+/// of a session or of an API key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum LoginExpiry {
+    /// It ends: a web socket is closed with code 1008, events stop, and a gRPC
+    /// stream ends with `UNAUTHENTICATED`.
+    #[default]
+    Close,
+    /// It goes on without a user: `CurrentUser::current()` is `None`, so
+    /// `#[authorize]` refuses, and no tenant is known from the user.
+    Forget,
 }
 
 /// How errors are written to the client.
@@ -385,7 +419,12 @@ impl Default for ServerConfig {
             max_request_body_bytes: 1024 * 1024,
             header_read_timeout_seconds: 10,
             idle_timeout_seconds: 60,
-            max_connections: 1024,
+            listen_backlog: 4096,
+            max_connections: 10_000,
+            reject_overflow: true,
+            max_overflow_connections: 128,
+            overflow_retry_after_seconds: 1,
+            overflow_timeout_seconds: 1,
             max_header_bytes: 32768,
             http1_keep_alive: true,
             http1_max_headers: 100,
@@ -398,6 +437,7 @@ impl Default for ServerConfig {
             trusted_proxies: Vec::new(),
             versioning: VersioningConfig::default(),
             tls: TlsConfig::default(),
+            login_expiry: LoginExpiry::default(),
         }
     }
 }
@@ -458,6 +498,30 @@ impl Config for ServerConfig {
                 self.max_connections as u64,
                 1,
                 1000000,
+            ),
+            (
+                "server.listen_backlog",
+                u64::from(self.listen_backlog),
+                1,
+                65535,
+            ),
+            (
+                "server.max_overflow_connections",
+                self.max_overflow_connections as u64,
+                1,
+                100000,
+            ),
+            (
+                "server.overflow_retry_after_seconds",
+                self.overflow_retry_after_seconds,
+                0,
+                86400,
+            ),
+            (
+                "server.overflow_timeout_seconds",
+                self.overflow_timeout_seconds,
+                1,
+                60,
             ),
             (
                 "server.max_header_bytes",
@@ -630,7 +694,7 @@ pub enum UnknownCommands {
     Typos,
     /// Every one. Options, which start with `-`, are never checked.
     All,
-    /// None: every argument is left to the application.
+    /// None: every argument is left to the application, also `--help`.
     None,
 }
 

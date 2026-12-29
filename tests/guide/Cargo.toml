@@ -10,7 +10,7 @@ description = "The code of docs/guide.md, which scripts/guide-code.py copies fro
 
 [dependencies]
 greeting-kit = { path = "../greeting-kit" }
-scafra = { path = "../../crates/scafra", features = ["sqlite", "openapi", "actuator", "accounts", "jobs"] }
+scafra = { path = "../../crates/scafra", features = ["sqlite", "openapi", "actuator", "accounts", "jobs", "uuid"] }
 scafra-cache = { path = "../../crates/scafra-cache" }
 scafra-client = { path = "../../crates/scafra-client" }
 scafra-graphql = { path = "../../crates/scafra-graphql" }
@@ -25,6 +25,8 @@ async-graphql = { version = "7.2.1", default-features = false }
 reqwest = { version = "0.12", default-features = false }
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 scafra = { path = "../../crates/scafra", features = ["test"] }
+tokio = { version = "1", features = ["time"] }

@@ -9,10 +9,10 @@ use std::{collections::BTreeMap, path::Path};
 
 use sqlparser::{
     ast::{
-        AlterTableOperation, Assignment, AssignmentTarget, Expr, FromTable, Ident, ObjectName,
-        ObjectType, OnConflictAction, OnInsert, Query, RenameTableNameKind, SelectItem,
-        SelectItemQualifiedWildcardKind, SetExpr, Statement, TableAlias, TableFactor, TableObject,
-        TableWithJoins, UpdateTableFromKind,
+        AlterTableOperation, Assignment, AssignmentTarget, ColumnDef, ColumnOption, DataType, Expr,
+        FromTable, Ident, ObjectName, ObjectType, OnConflictAction, OnInsert, Query,
+        RenameTableNameKind, SelectItem, SelectItemQualifiedWildcardKind, SetExpr, Statement,
+        TableAlias, TableFactor, TableObject, TableWithJoins, UpdateTableFromKind,
     },
     dialect::{Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect},
     parser::Parser,
@@ -26,6 +26,10 @@ type Columns = Option<Vec<String>>;
 #[derive(Debug, Default)]
 pub(crate) struct Schema {
     tables: BTreeMap<String, Columns>,
+    /// The columns, by table, that nothing in the migrations fills when an
+    /// insert leaves them out: no default, no identity, no type of integers and
+    /// no trigger. A table is only here when all that made it could be read.
+    unfilled: BTreeMap<String, Vec<String>>,
 }
 
 /// One table, alias or subquery that a statement reads from.
@@ -77,6 +81,7 @@ impl Schema {
             return;
         };
         for (statement, text) in statements {
+            self.forget_triggered(&text);
             match statement {
                 Some(statement) => self.change(&statement),
                 None => self.forget(&text),
@@ -102,7 +107,19 @@ impl Schema {
                             .collect(),
                     )
                 };
-                self.tables.insert(table_key(&table.name), columns);
+                let key = table_key(&table.name);
+                if columns.is_some() {
+                    let unfilled = table
+                        .columns
+                        .iter()
+                        .filter(|column| !may_be_filled(column))
+                        .map(|column| named(&column.name))
+                        .collect();
+                    self.unfilled.insert(key.clone(), unfilled);
+                } else {
+                    self.unfilled.remove(&key);
+                }
+                self.tables.insert(key, columns);
             }
             Statement::CreateView(view) => {
                 let columns = if view.columns.is_empty() {
@@ -115,6 +132,7 @@ impl Schema {
                             .collect(),
                     )
                 };
+                self.unfilled.remove(&table_key(&view.name));
                 self.tables.insert(table_key(&view.name), columns);
             }
             Statement::Drop {
@@ -124,6 +142,7 @@ impl Schema {
             } => {
                 for name in names {
                     self.tables.remove(&table_key(name));
+                    self.unfilled.remove(&table_key(name));
                 }
             }
             Statement::AlterTable(table) => {
@@ -134,10 +153,30 @@ impl Schema {
                     } = operation
                     {
                         let columns = self.tables.remove(&key).unwrap_or_default();
+                        let unfilled = self.unfilled.remove(&key);
                         key = table_key(name);
                         self.tables.insert(key.clone(), columns);
-                    } else if let Some(Some(columns)) = self.tables.get_mut(&key) {
+                        if let Some(unfilled) = unfilled {
+                            self.unfilled.insert(key.clone(), unfilled);
+                        }
+                        continue;
+                    }
+                    if let Some(Some(columns)) = self.tables.get_mut(&key) {
                         alter(columns, operation);
+                    }
+                    match operation {
+                        AlterTableOperation::AddColumn { column_def, .. } => {
+                            if let Some(unfilled) = self.unfilled.get_mut(&key) {
+                                if !may_be_filled(column_def) {
+                                    unfilled.push(named(&column_def.name));
+                                }
+                            }
+                        }
+                        // A default can be added, a column renamed or changed:
+                        // the table is no longer certain.
+                        _ => {
+                            self.unfilled.remove(&key);
+                        }
                     }
                 }
             }
@@ -166,7 +205,30 @@ impl Schema {
         });
         if let Some(name) = named {
             self.tables.insert(name.clone(), None);
+            self.unfilled.remove(name);
         }
+    }
+
+    /// A trigger can fill any column of the tables that it names.
+    fn forget_triggered(&mut self, text: &str) {
+        let words = text
+            .split(|character: char| !(character.is_alphanumeric() || character == '_'))
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        if words.iter().any(|word| word == "trigger") {
+            for word in &words {
+                self.unfilled.remove(word);
+            }
+        }
+    }
+
+    /// The migrations make the column, and nothing fills it when an insert
+    /// leaves it out. `false` when that is not certain.
+    pub(crate) fn is_unfilled(&self, table: &str, column: &str) -> bool {
+        let name = table.rsplit('.').next().unwrap_or(table);
+        self.unfilled
+            .get(&name.to_lowercase())
+            .is_some_and(|unfilled| contains(unfilled, column))
     }
 
     /// Checks the table and the columns of an entity.
@@ -493,6 +555,34 @@ fn alter(columns: &mut Vec<String>, operation: &AlterTableOperation) {
         }
         _ => {}
     }
+}
+
+/// The database may give the column a value of its own: a default, an
+/// identity, `AUTOINCREMENT`, a key of integers that SQLite fills with the
+/// `rowid`, or a type of its own, such as a domain with a default. Only the
+/// options listed here are known to fill nothing.
+fn may_be_filled(column: &ColumnDef) -> bool {
+    let integers = column.data_type.to_string().to_lowercase();
+    if integers.contains("int") || integers.contains("serial") {
+        return true;
+    }
+    if matches!(column.data_type, DataType::Custom(..)) {
+        return true;
+    }
+    !column.options.iter().all(|option| {
+        matches!(
+            option.option,
+            ColumnOption::Null
+                | ColumnOption::NotNull
+                | ColumnOption::PrimaryKey(_)
+                | ColumnOption::Unique(_)
+                | ColumnOption::ForeignKey(_)
+                | ColumnOption::Check(_)
+                | ColumnOption::CharacterSet(_)
+                | ColumnOption::Collation(_)
+                | ColumnOption::Comment(_)
+        )
+    })
 }
 
 /// Each statement of a file, with its text when it cannot be read.
@@ -1032,6 +1122,76 @@ mod tests {
             .map(|sql| format!("{sql}: {:?}", check(sql)))
             .collect();
         assert!(missed.is_empty(), "{missed:#?}");
+    }
+
+    /// Only a key that nothing can fill is reported, in each dialect.
+    #[test]
+    fn a_key_that_nothing_fills_is_known() {
+        let mut schema = Schema::default();
+        schema.apply(
+            "
+            create table notes (id text primary key, body text not null);
+            create table uuids (id uuid not null primary key, body text);
+            create table chars (id varchar(36) primary key collate nocase);
+            create table numbers (id integer primary key, body text);
+            create table counted (id int primary key autoincrement);
+            create table large (id bigint primary key);
+            create table serials (id bigserial primary key);
+            create table identities (id bigint generated always as identity primary key);
+            create table defaults (id uuid primary key default gen_random_uuid());
+            create table generated (id text primary key generated always as (body) stored, body text);
+            create table domains (id my_uid primary key);
+            create table later (id uuid primary key);
+            alter table later alter column id set default gen_random_uuid();
+            create table renamed (id uuid primary key);
+            alter table renamed rename to moved;
+            create table added (id serial primary key);
+            alter table added add column code text, add column made uuid default gen_random_uuid();
+            create table filled (id text primary key, body text);
+            create view seen as select id from notes;
+            create table dropped (id text primary key);
+            drop table dropped;
+            ",
+        );
+        schema.apply(
+            "create table filled_by_mysql (id char(36) not null default (uuid()) primary key);",
+        );
+        schema.apply(
+            "create trigger fill after insert on filled begin update filled set id = lower(hex(randomblob(16))) where rowid = new.rowid; end;",
+        );
+        for (table, column) in [
+            ("notes", "id"),
+            ("Notes", "ID"),
+            ("main.notes", "id"),
+            ("uuids", "id"),
+            ("chars", "id"),
+            ("moved", "id"),
+            ("added", "code"),
+            ("notes", "body"),
+        ] {
+            assert!(schema.is_unfilled(table, column), "{table}.{column}");
+        }
+        for (table, column) in [
+            ("numbers", "id"),
+            ("counted", "id"),
+            ("large", "id"),
+            ("serials", "id"),
+            ("identities", "id"),
+            ("defaults", "id"),
+            ("generated", "id"),
+            ("domains", "id"),
+            ("later", "id"),
+            ("renamed", "id"),
+            ("added", "made"),
+            ("filled", "id"),
+            ("filled_by_mysql", "id"),
+            ("seen", "id"),
+            ("dropped", "id"),
+            ("odd", "id"),
+            ("missing", "id"),
+        ] {
+            assert!(!schema.is_unfilled(table, column), "{table}.{column}");
+        }
     }
 
     #[test]

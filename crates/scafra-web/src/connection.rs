@@ -53,7 +53,7 @@ impl Default for ConnectionOptions {
         Self {
             header_read_timeout: Duration::from_secs(10),
             idle_timeout: Duration::from_secs(60),
-            max_connections: 1024,
+            max_connections: 10_000,
             max_header_bytes: 32768,
             http1_keep_alive: true,
             http1_max_headers: 100,
@@ -79,6 +79,137 @@ impl ConnectionOptions {
                 "invalid connection options: header deadline 0<duration<=1h, inactivity 0<duration<=1d, connections 1..1000000, header bytes 8192..1048576, HTTP/1 header fields 1..1000, HTTP/2 streams 1..10000")));
         }
         Ok(())
+    }
+}
+
+/// What the managed server does with a connection over
+/// [`ConnectionOptions::max_connections`].
+///
+/// Start from [`OverflowOptions::default`] and change the fields. A
+/// [`crate::FinalizedRouter`] takes them with `with_overflow`; the serving
+/// functions without one use the default.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OverflowOptions {
+    /// Answers `503 Service Unavailable` with `Retry-After` and closes the
+    /// connection; with TLS it is closed without a handshake. `false` leaves it
+    /// waiting in the backlog of the system until a connection is closed, as
+    /// in 2.0.1.
+    pub reject: bool,
+    /// How many connections over the limit can be answered at once. Those over
+    /// this are closed at once without an answer.
+    pub max_connections: usize,
+    /// The `Retry-After` of the answer, in whole seconds.
+    pub retry_after: Duration,
+    /// How long one connection over the limit can take to send the start of
+    /// its request, read the answer and close.
+    pub timeout: Duration,
+}
+impl Default for OverflowOptions {
+    fn default() -> Self {
+        Self {
+            reject: true,
+            max_connections: 128,
+            retry_after: Duration::from_secs(1),
+            timeout: Duration::from_secs(1),
+        }
+    }
+}
+impl OverflowOptions {
+    /// Whether the numbers can be used.
+    pub fn validate(&self) -> Result<(), WebError> {
+        if !(1..=100_000).contains(&self.max_connections)
+            || self.retry_after > Duration::from_secs(86400)
+            || self.timeout.is_zero()
+            || self.timeout > Duration::from_secs(60)
+        {
+            return Err(WebError::Server(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid overflow options: connections 1..100000, retry after 0..1d, 0<timeout<=60s",
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Files the process keeps open besides connections: logs, database pools,
+/// certificates, templates.
+const RESERVED_FILES: u64 = 64;
+
+/// The soft limit of open files of the process, where the system tells it.
+async fn open_file_limit() -> Option<u64> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let limits = tokio::fs::read_to_string("/proc/self/limits").await.ok()?;
+    soft_open_file_limit(&limits)
+}
+
+/// The soft limit in the text of `/proc/self/limits`.
+fn soft_open_file_limit(limits: &str) -> Option<u64> {
+    let line = limits
+        .lines()
+        .find_map(|line| line.strip_prefix("Max open files"))?;
+    // `unlimited` is no number: there is nothing to fit into.
+    line.split_whitespace().next()?.parse().ok()
+}
+
+/// How many connections are admitted, so that the answer to overflow still
+/// finds a free file descriptor instead of the listener failing with `EMFILE`.
+fn admitted(max_connections: usize, overflow: usize, open_files: Option<u64>) -> usize {
+    let Some(open_files) = open_files else {
+        return max_connections;
+    };
+    let room = open_files.saturating_sub(RESERVED_FILES.saturating_add(overflow as u64));
+    usize::try_from(room)
+        .unwrap_or(usize::MAX)
+        .clamp(1, max_connections)
+}
+
+/// The first bytes of an HTTP/2 connection without TLS.
+const HTTP2_PREFACE: &[u8] = b"PRI * HTTP/2.0";
+/// An empty SETTINGS frame, which must come first, and a GOAWAY with last
+/// stream 0 and REFUSED_STREAM: no request was handled, so it can be repeated.
+const HTTP2_REFUSAL: [u8; 26] = [
+    0, 0, 0, 0x4, 0, 0, 0, 0, 0, // SETTINGS, empty
+    0, 0, 8, 0x7, 0, 0, 0, 0, 0, // GOAWAY, 8 bytes
+    0, 0, 0, 0, // last stream
+    0, 0, 0, 0x7, // REFUSED_STREAM
+];
+/// How much of what a refused client sends is read and thrown away, so that
+/// closing does not reset the connection before the client has read the answer.
+const REFUSAL_DRAIN_BYTES: usize = 65536;
+
+/// Answers a connection over the limit and closes it. The request is never
+/// parsed: only its first bytes tell HTTP/2 from HTTP/1. The caller bounds the
+/// time.
+async fn refuse(mut stream: TcpStream, retry_after: Duration) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buffer = [0; 1024];
+    // An answer before the request could be taken for the answer to nothing.
+    let Ok(read @ 1..) = stream.read(&mut buffer).await else {
+        return;
+    };
+    let start = &buffer[..read.min(HTTP2_PREFACE.len())];
+    let written = if read >= 3 && HTTP2_PREFACE.starts_with(start) {
+        stream.write_all(&HTTP2_REFUSAL).await
+    } else {
+        let answer = format!(
+            "HTTP/1.1 503 Service Unavailable\r\nretry-after: {}\r\nconnection: close\r\ncontent-length: 0\r\ndate: {}\r\n\r\n",
+            retry_after.as_secs(),
+            httpdate::fmt_http_date(std::time::SystemTime::now())
+        );
+        stream.write_all(answer.as_bytes()).await
+    };
+    if written.is_err() || stream.shutdown().await.is_err() {
+        return;
+    }
+    let mut drained = read;
+    while drained < REFUSAL_DRAIN_BYTES {
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => drained += read,
+        }
     }
 }
 
@@ -284,12 +415,40 @@ pub(crate) async fn serve<F>(
     router: Router,
     shutdown: F,
     policy: ShutdownPolicy,
-    options: ConnectionOptions,
+    mut options: ConnectionOptions,
+    overflow: OverflowOptions,
 ) -> Result<ServerOutcome, ServerError>
 where
     F: Future<Output = Result<ShutdownReason, WebError>> + Send + 'static,
 {
     options.validate()?;
+    overflow.validate()?;
+    // A TLS handshake costs more than the answer is worth: over the limit the
+    // client is closed at once and sees an error instead of waiting.
+    #[cfg(feature = "tls")]
+    let encrypted = options.tls.is_some();
+    #[cfg(not(feature = "tls"))]
+    let encrypted = false;
+    // Without an answer to overflow the admission stays as in 2.0.1.
+    let max_connections = if overflow.reject {
+        let answered = if encrypted {
+            0
+        } else {
+            overflow.max_connections
+        };
+        admitted(options.max_connections, answered, open_file_limit().await)
+    } else {
+        options.max_connections
+    };
+    if max_connections < options.max_connections {
+        scafra_foundation::warn!(
+            configured = options.max_connections,
+            admitted = max_connections,
+            "the process may open fewer files than server.max_connections needs; raise the limit (ulimit -n, LimitNOFILE) or lower server.max_connections"
+        );
+        // HTTP/3 shares the admitted capacity.
+        options.max_connections = max_connections;
+    }
     let (drain, _) = watch::channel(ConnectionCommand::Running);
     #[cfg(feature = "tls")]
     let _certificates = options.tls.clone().map(|tls| {
@@ -298,8 +457,11 @@ where
         following
     });
     let mut connections = JoinSet::new();
+    // Connections over the limit being answered. Aborted when the server stops.
+    let mut refusals = JoinSet::new();
+    let mut overflow_reported: Option<Instant> = None;
     tokio::pin!(shutdown);
-    let capacity = Arc::new(Semaphore::new(options.max_connections));
+    let capacity = Arc::new(Semaphore::new(max_connections));
     #[cfg(feature = "http3")]
     let router = match options
         .tls
@@ -327,11 +489,18 @@ where
             biased;
             trigger = &mut shutdown => break trigger,
             _ = connections.join_next(), if !connections.is_empty() => {},
+            _ = refusals.join_next(), if !refusals.is_empty() => {},
             accepted = async {
                 tokio::time::sleep_until(accept_ready).await;
-                let permit = Arc::clone(&capacity).acquire_owned().await.map_err(|_| io::Error::other("connection capacity unavailable"))?;
+                // Without an answer for overflow, a connection over the limit
+                // stays in the backlog of the system until a slot is free.
+                let permit = if overflow.reject {
+                    None
+                } else {
+                    Some(Arc::clone(&capacity).acquire_owned().await.map_err(|_| io::Error::other("connection capacity unavailable"))?)
+                };
                 listener.accept().await.map(|accepted| (accepted, permit))
-            }, if connections.len() <= options.max_connections => {
+            }, if connections.len() <= max_connections => {
                 let ((stream, address), permit) = match accepted {
                     Ok(accepted) => accepted,
                     Err(_) => {
@@ -341,6 +510,21 @@ where
                         accept_ready = Instant::now() + Duration::from_secs(1);
                         continue;
                     }
+                };
+                let Some(permit) = permit.or_else(|| Arc::clone(&capacity).try_acquire_owned().ok()) else {
+                    if overflow_reported.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+                        overflow_reported = Some(Instant::now());
+                        let answer = if encrypted { "closed" } else { "answered with 503" };
+                        scafra_foundation::warn!(max_connections, answer, "server.max_connections are open; connections over it are refused");
+                    }
+                    while refusals.try_join_next().is_some() {}
+                    if !encrypted && refusals.len() < overflow.max_connections {
+                        let (timeout, retry_after) = (overflow.timeout, overflow.retry_after);
+                        refusals.spawn(async move {
+                            let _ = tokio::time::timeout(timeout, refuse(stream, retry_after)).await;
+                        });
+                    }
+                    continue;
                 };
                 let router = router.clone();
                 let options = options.clone();
@@ -392,13 +576,14 @@ where
         }
     };
     drop(listener);
+    drop(refusals);
     let reason = trigger
         .as_ref()
         .copied()
         .unwrap_or(ShutdownReason::RuntimeFailure);
     let _ = drain.send(ConnectionCommand::Drain);
     let sockets = Arc::clone(&capacity);
-    let all = u32::try_from(options.max_connections).unwrap_or(u32::MAX);
+    let all = u32::try_from(max_connections).unwrap_or(u32::MAX);
     let drain_connections = async {
         while connections.join_next().await.is_some() {}
         // Web sockets have left their connection. They still have its permit.
@@ -425,4 +610,44 @@ where
     trigger
         .map(|reason| ServerOutcome { reason })
         .map_err(ServerError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::admitted;
+
+    #[test]
+    fn admission_fits_into_the_open_file_limit() {
+        // No limit known, or room enough: as configured.
+        assert_eq!(admitted(10_000, 128, None), 10_000);
+        assert_eq!(admitted(10_000, 128, Some(1_048_576)), 10_000);
+        // The common soft limit of systemd services: room is kept for the
+        // answers to overflow and for other files.
+        assert_eq!(admitted(10_000, 128, Some(1024)), 1024 - 64 - 128);
+        assert_eq!(admitted(10_000, 0, Some(1024)), 1024 - 64);
+        // Never nothing.
+        assert_eq!(admitted(10_000, 128, Some(100)), 1);
+        assert_eq!(admitted(1, 128, Some(1024)), 1);
+    }
+
+    #[test]
+    fn the_soft_open_file_limit_is_read_from_proc_limits() {
+        let limits =
+            "Limit                     Soft Limit           Hard Limit           Units     \n\
+            Max processes             127368               127368               processes \n\
+            Max open files            1024                 524288               files     \n";
+        assert_eq!(super::soft_open_file_limit(limits), Some(1024));
+        let unlimited =
+            "Max open files            unlimited            unlimited            files     \n";
+        assert_eq!(super::soft_open_file_limit(unlimited), None);
+        assert_eq!(super::soft_open_file_limit(""), None);
+    }
+
+    #[tokio::test]
+    async fn the_open_file_limit_is_read_on_linux() {
+        // Other systems give none.
+        if let Some(limit) = super::open_file_limit().await {
+            assert!(cfg!(target_os = "linux") && limit > 0);
+        }
+    }
 }

@@ -36,6 +36,29 @@ pub struct MessagingSettings {
     pub remember_days: u32,
     /// How often the outbox is read for messages that another instance left.
     pub poll_ms: u64,
+    /// Without a broker, with the outbox: how many messages may be in memory
+    /// before every function has handled them. They stay in the outbox until
+    /// then. At most 9000.
+    pub memory_held: usize,
+    /// Without a broker, with the outbox: how long the instance that has
+    /// messages in memory keeps the right to send. After a crash, the next
+    /// start waits so long. It is renewed five times as often. At least 500.
+    pub memory_lease_ms: u64,
+    /// A message whose function found a circuit open, as with
+    /// `ClientError::Rejected` (an error whose sources contain
+    /// `Rejected::CircuitOpen`), waits until the circuit lets a call through,
+    /// beside the others, so other keys go on. The function runs again each
+    /// time it asks. `false` counts it as an attempt.
+    pub circuit_wait: bool,
+    /// The longest pause before such a message asks the circuit again. The
+    /// pauses begin with `retry_delay_ms` and double.
+    pub circuit_wait_max_ms: u64,
+    /// After so long waiting for circuits, an open circuit counts as an
+    /// attempt again. 0 waits as long as it takes.
+    pub circuit_wait_limit_ms: u64,
+    /// How many messages of one function may wait for a circuit beside the
+    /// others. Without it, twice its `concurrency`. More wait in their lane.
+    pub circuit_waiting: Option<usize>,
     /// What is different for one function.
     pub consumers: BTreeMap<String, ConsumerSettings>,
 }
@@ -68,7 +91,56 @@ impl Default for MessagingSettings {
             retry_delay_ms: 200,
             remember_days: 7,
             poll_ms: 1_000,
+            memory_held: 1_000,
+            memory_lease_ms: 5_000,
+            circuit_wait: true,
+            circuit_wait_max_ms: 5_000,
+            circuit_wait_limit_ms: 0,
+            circuit_waiting: None,
             consumers: BTreeMap::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_settings_have_safe_defaults_and_can_be_changed() {
+        let settings = MessagingSettings::default();
+        assert_eq!(
+            (settings.memory_held, settings.memory_lease_ms),
+            (1_000, 5_000)
+        );
+        assert!(settings.circuit_wait);
+        assert_eq!(settings.circuit_wait_max_ms, 5_000);
+        assert_eq!(settings.circuit_wait_limit_ms, 0);
+        assert_eq!(settings.circuit_waiting, None);
+
+        let written = serde_json::json!({
+            "memory_held": 50,
+            "memory_lease_ms": 2000,
+            "circuit_wait": false,
+            "circuit_wait_max_ms": 100,
+            "circuit_wait_limit_ms": 60000,
+            "circuit_waiting": 3,
+        });
+        let settings: MessagingSettings = serde_json::from_value(written).unwrap();
+        assert_eq!(
+            (settings.memory_held, settings.memory_lease_ms),
+            (50, 2_000)
+        );
+        assert!(!settings.circuit_wait);
+        assert_eq!(settings.circuit_wait_max_ms, 100);
+        assert_eq!(settings.circuit_wait_limit_ms, 60_000);
+        assert_eq!(settings.circuit_waiting, Some(3));
+        // What 2.0.1 wrote is still read.
+        let old: MessagingSettings =
+            serde_json::from_value(serde_json::json!({"retries": 2})).unwrap();
+        assert_eq!(
+            (old.retries, old.memory_held, old.circuit_wait),
+            (2, 1_000, true)
+        );
     }
 }

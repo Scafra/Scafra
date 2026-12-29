@@ -233,7 +233,9 @@ impl Products {
 }
 ```
 
-`server.versioning.by` is `path`, `header`, `query` or `media_type`.
+The version is part of the address: `show` answers `GET /api/v2/products/7`,
+and `show_old` answers `GET /api/v1/products/7`. `server.versioning.by` is
+`path`, the default, `header`, `query` or `media_type`.
 `server.versioning.deprecated` lists old versions with a date. Answers to them
 have the headers `Deprecation` and `Sunset`.
 
@@ -283,6 +285,14 @@ Both end when the application stops. A page on another site cannot open a socket
 unless its origin is in `server.cors.allowed_origins`. `#[scafra::test(server)]`
 gives `app.socket("/chat")`.
 
+The work knows `CurrentUser::current()` and `Tenant::current()` of the request
+that opened it, and so does a stream of a gRPC answer. Both end when the login
+runs out: the `exp` of a token, the end of a session or of an API key. A socket
+that waits for the client is closed with code 1008, other work is stopped, and a
+gRPC stream ends with `UNAUTHENTICATED`. The client signs in again and opens a
+new one. `server.login_expiry: forget` keeps them open instead, without a user:
+`CurrentUser::current()` is then `None`, and `#[authorize]` refuses.
+
 ### Limits
 
 <!-- code: tests/guide/src/live.rs `[limits]` -->
@@ -306,6 +316,8 @@ shares them with `redis.rate_limits: true`. Put your proxies in
 
 <!-- code: tests/guide/src/repeated.rs `[repeated]` -->
 ```rust
+use scafra::web::{ETag, IfMatch}; // not in the prelude
+
 #[get("/teas/{id}")]
 #[etag] // 304 when the client has it already
 async fn find(teas: Arc<Teas>, Path(id): Path<i64>) -> Result<(ETag, Json<Tea>)> {
@@ -400,7 +412,12 @@ async fn create(desk: Arc<Desk>, form: Submitted<NewOrder>) -> Result<Response> 
 ```html
 <input id="email" type="email" {{ form.field("email") }}>
 {{ form.error_text("email") }}
+<textarea id="note" {{ form.blank_field("note") }}>{{ form.text("note") }}</textarea>
 ```
+
+`form.field` is for an `<input>` with its value. `form.blank_field` gives the same
+without the value, for a `<textarea>`, a `<select>` or a password, which is never
+sent back. `form.text` is what was written.
 
 `Htmx` tells whether a request wants a part of the page. A part is a block of the
 same template.
@@ -450,12 +467,71 @@ pub trait Orders: Crud<Order, i64> {
 
     #[query("insert into history (order_id) values (:order)")]
     async fn record(&self, order: i64) -> Result<(), DataError>;
+
+    #[query("select customer, count(*) as orders from orders group by customer order by customer")]
+    async fn totals(&self) -> Result<Vec<CustomerTotal>, DataError>;
 }
 ```
 
 `Crud` has `insert`, `find`, `get`, `update`, `delete`, `list` and `count`.
 Values are always sent as parameters. A `:name` without an argument is a build
 error.
+
+A query that returns something other than whole rows, such as `totals` above,
+reads into a type with `#[derive(Row)]`:
+
+<!-- code: tests/guide/src/data.rs `[row]` -->
+```rust
+/// The answer of a query that is not a whole row of a table.
+#[derive(Debug, Serialize, Schema, Row)]
+pub struct CustomerTotal {
+    pub customer: String,
+    pub orders: i64,
+}
+```
+
+`Page` says which part of a list to read, and a route takes it from the query:
+
+<!-- code: tests/guide/src/data.rs `[page]` -->
+```rust
+/// `GET /orders?page=0&size=20`. Without them it is the first 20, and never
+/// more than 100.
+#[get("/orders")]
+async fn list_orders(
+    orders: Arc<dyn Orders>,
+    Query(page): Query<Page>,
+) -> Result<Json<Slice<Order>>> {
+    Ok(Json(orders.list(page).await?))
+}
+```
+
+`#[id]` is a key that the database chooses. With `#[id(assigned)]` the
+application chooses it, for example a UUID. Add the feature `uuid` to `scafra`,
+and the package `uuid = { version = "1", features = ["v4"] }` for `new_v4`:
+
+<!-- code: tests/guide/src/data.rs `[assigned]` -->
+```rust
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize, Schema, Entity)]
+#[entity(table = "tickets")]
+pub struct Ticket {
+    #[id(assigned)] // the application chooses it, not the database
+    pub id: Uuid,
+    pub title: String,
+}
+
+#[repository]
+pub trait Tickets: Crud<Ticket, Uuid> {}
+
+pub async fn open_ticket(tickets: &dyn Tickets, title: &str) -> Result<Ticket, DataError> {
+    let ticket = Ticket {
+        id: Uuid::new_v4(),
+        title: title.to_owned(),
+    };
+    tickets.insert(ticket).await
+}
+```
 
 The SQL is compared with the files in `migrations` when you build, without a
 database. A table or a column that does not exist stops the build, and so does a
@@ -711,6 +787,39 @@ after half a minute, so a job can run twice. `add_with` takes a time and a
 priority, `change` moves a waiting job, and `cancel` and `retry` do what they say.
 The Dev UI shows the queue.
 
+The text of the error is saved with a job that failed, so the error of a job is a
+`std::error::Error`. `#[derive(Problem)]` only gives the answer of a route. When
+the same type is the error of a job, derive `thiserror::Error` as well, with
+`thiserror = "2"` in `Cargo.toml`:
+
+<!-- code: tests/guide/src/work.rs `[job-error]` -->
+```rust
+#[derive(Serialize, Deserialize)]
+pub struct CloseOrder {
+    pub order: i64,
+}
+
+/// `Problem` gives the answer of a route, and `thiserror::Error` the text of a
+/// job that failed.
+#[derive(Debug, thiserror::Error, Problem)]
+pub enum CloseError {
+    #[error("the order is closed already")]
+    #[problem(status = 409, code = "order_closed")]
+    Closed,
+    #[error(transparent)]
+    #[problem(from)]
+    Data(DataError),
+}
+
+#[job]
+async fn close_order(work: &CloseOrder, tally: Arc<Tally>) -> Result<(), CloseError> {
+    if tally.orders.load(Ordering::Relaxed) < work.order as u64 {
+        return Err(CloseError::Closed);
+    }
+    Ok(())
+}
+```
+
 ### Jobs in a chain
 
 A flow runs jobs one after the other, and several at a time in between:
@@ -957,6 +1066,24 @@ pub async fn price(&self, item: ItemId) -> Result<Price, PriceError> {
 
 async fn last_known(&self, item: ItemId, _: PriceError) -> Result<Price, PriceError> {
     Ok(Price { item, cents: 100 })
+}
+```
+
+The error of a function with a circuit breaker or a limit is made from
+`scafra::resilience::Rejected`. Write it with `"{0}"`, not `transparent`, so that
+it stays among the sources: a function with `#[on_message]` that meets an open
+circuit then waits for it instead of using its attempts.
+
+<!-- code: tests/guide/src/prices.rs `pub enum PriceError` -->
+```rust
+#[derive(Debug, thiserror::Error)]
+pub enum PriceError {
+    #[error("the shop is closed")]
+    Closed,
+    #[error("there is no price")]
+    Unknown,
+    #[error("{0}")]
+    Rejected(#[from] Rejected),
 }
 ```
 
